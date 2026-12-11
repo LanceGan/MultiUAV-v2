@@ -1,0 +1,364 @@
+{
+  "status": "V5.1 closed-route candidate; original task locations and payloads unchanged; no radio-map feasibility check",
+  "region_m": [
+    4000,
+    4000
+  ],
+  "start_m": [
+    2000,
+    1700
+  ],
+  "start_status": "proposed depot 300 m horizontally from central GBS; user confirmation and existing radio-map/site validation pending",
+  "position_seed": 20261203,
+  "payload_seed": 20261204,
+  "payload_unit": "MB (1 MB=1e6 bytes)",
+  "scenarios": [
+    {
+      "U": 2,
+      "K": 12,
+      "tasks": [
+        {
+          "task_id": 1,
+          "x_m": 244,
+          "y_m": 444,
+          "payload_MB": 287
+        },
+        {
+          "task_id": 2,
+          "x_m": 1039,
+          "y_m": 1493,
+          "payload_MB": 225
+        },
+        {
+          "task_id": 3,
+          "x_m": 2370,
+          "y_m": 508,
+          "payload_MB": 102
+        },
+        {
+          "task_id": 4,
+          "x_m": 1679,
+          "y_m": 1576,
+          "payload_MB": 190
+        },
+        {
+          "task_id": 5,
+          "x_m": 3091,
+          "y_m": 508,
+          "payload_MB": 121
+        },
+        {
+          "task_id": 6,
+          "x_m": 3710,
+          "y_m": 1512,
+          "payload_MB": 152
+        },
+        {
+          "task_id": 7,
+          "x_m": 909,
+          "y_m": 2500,
+          "payload_MB": 297
+        },
+        {
+          "task_id": 8,
+          "x_m": 428,
+          "y_m": 3532,
+          "payload_MB": 144
+        },
+        {
+          "task_id": 9,
+          "x_m": 1567,
+          "y_m": 2547,
+          "payload_MB": 125
+        },
+        {
+          "task_id": 10,
+          "x_m": 2380,
+          "y_m": 3464,
+          "payload_MB": 235
+        },
+        {
+          "task_id": 11,
+          "x_m": 3673,
+          "y_m": 2417,
+          "payload_MB": 243
+        },
+        {
+          "task_id": 12,
+          "x_m": 2930,
+          "y_m": 3510,
+          "payload_MB": 152
+        }
+      ]
+    },
+    {
+      "U": 3,
+      "K": 18,
+      "tasks": [
+        {
+          "task_id": 1,
+          "x_m": 244,
+          "y_m": 444,
+          "payload_MB": 287
+        },
+        {
+          "task_id": 2,
+          "x_m": 1039,
+          "y_m": 1493,
+          "payload_MB": 225
+        },
+        {
+          "task_id": 3,
+          "x_m": 2370,
+          "y_m": 508,
+          "payload_MB": 102
+        },
+        {
+          "task_id": 4,
+          "x_m": 1679,
+          "y_m": 1576,
+          "payload_MB": 190
+        },
+        {
+          "task_id": 5,
+          "x_m": 3091,
+          "y_m": 508,
+          "payload_MB": 121
+        },
+        {
+          "task_id": 6,
+          "x_m": 3710,
+          "y_m": 1512,
+          "payload_MB": 152
+        },
+        {
+          "task_id": 7,
+          "x_m": 909,
+          "y_m": 2500,
+          "payload_MB": 297
+        },
+        {
+          "task_id": 8,
+          "x_m": 428,
+          "y_m": 3532,
+          "payload_MB": 144
+        },
+        {
+          "task_id": 9,
+          "x_m": 1567,
+          "y_m": 2547,
+          "payload_MB": 125
+        },
+        {
+          "task_id": 10,
+          "x_m": 2380,
+          "y_m": 3464,
+          "payload_MB": 235
+        },
+        {
+          "task_id": 11,
+          "x_m": 3673,
+          "y_m": 2417,
+          "payload_MB": 243
+        },
+        {
+          "task_id": 12,
+          "x_m": 2930,
+          "y_m": 3510,
+          "payload_MB": 152
+        },
+        {
+          "task_id": 13,
+          "x_m": 312,
+          "y_m": 1421,
+          "payload_MB": 195
+        },
+        {
+          "task_id": 14,
+          "x_m": 2422,
+          "y_m": 1574,
+          "payload_MB": 145
+        },
+        {
+          "task_id": 15,
+          "x_m": 3042,
+          "y_m": 1468,
+          "payload_MB": 241
+        },
+        {
+          "task_id": 16,
+          "x_m": 1018,
+          "y_m": 3409,
+          "payload_MB": 264
+        },
+        {
+          "task_id": 17,
+          "x_m": 2345,
+          "y_m": 2442,
+          "payload_MB": 185
+        },
+        {
+          "task_id": 18,
+          "x_m": 2984,
+          "y_m": 2467,
+          "payload_MB": 105
+        }
+      ]
+    },
+    {
+      "U": 4,
+      "K": 24,
+      "tasks": [
+        {
+          "task_id": 1,
+          "x_m": 244,
+          "y_m": 444,
+          "payload_MB": 287
+        },
+        {
+          "task_id": 2,
+          "x_m": 1039,
+          "y_m": 1493,
+          "payload_MB": 225
+        },
+        {
+          "task_id": 3,
+          "x_m": 2370,
+          "y_m": 508,
+          "payload_MB": 102
+        },
+        {
+          "task_id": 4,
+          "x_m": 1679,
+          "y_m": 1576,
+          "payload_MB": 190
+        },
+        {
+          "task_id": 5,
+          "x_m": 3091,
+          "y_m": 508,
+          "payload_MB": 121
+        },
+        {
+          "task_id": 6,
+          "x_m": 3710,
+          "y_m": 1512,
+          "payload_MB": 152
+        },
+        {
+          "task_id": 7,
+          "x_m": 909,
+          "y_m": 2500,
+          "payload_MB": 297
+        },
+        {
+          "task_id": 8,
+          "x_m": 428,
+          "y_m": 3532,
+          "payload_MB": 144
+        },
+        {
+          "task_id": 9,
+          "x_m": 1567,
+          "y_m": 2547,
+          "payload_MB": 125
+        },
+        {
+          "task_id": 10,
+          "x_m": 2380,
+          "y_m": 3464,
+          "payload_MB": 235
+        },
+        {
+          "task_id": 11,
+          "x_m": 3673,
+          "y_m": 2417,
+          "payload_MB": 243
+        },
+        {
+          "task_id": 12,
+          "x_m": 2930,
+          "y_m": 3510,
+          "payload_MB": 152
+        },
+        {
+          "task_id": 13,
+          "x_m": 312,
+          "y_m": 1421,
+          "payload_MB": 195
+        },
+        {
+          "task_id": 14,
+          "x_m": 2422,
+          "y_m": 1574,
+          "payload_MB": 145
+        },
+        {
+          "task_id": 15,
+          "x_m": 3042,
+          "y_m": 1468,
+          "payload_MB": 241
+        },
+        {
+          "task_id": 16,
+          "x_m": 1018,
+          "y_m": 3409,
+          "payload_MB": 264
+        },
+        {
+          "task_id": 17,
+          "x_m": 2345,
+          "y_m": 2442,
+          "payload_MB": 185
+        },
+        {
+          "task_id": 18,
+          "x_m": 2984,
+          "y_m": 2467,
+          "payload_MB": 105
+        },
+        {
+          "task_id": 19,
+          "x_m": 979,
+          "y_m": 469,
+          "payload_MB": 195
+        },
+        {
+          "task_id": 20,
+          "x_m": 1590,
+          "y_m": 562,
+          "payload_MB": 260
+        },
+        {
+          "task_id": 21,
+          "x_m": 3645,
+          "y_m": 444,
+          "payload_MB": 119
+        },
+        {
+          "task_id": 22,
+          "x_m": 397,
+          "y_m": 2500,
+          "payload_MB": 251
+        },
+        {
+          "task_id": 23,
+          "x_m": 1643,
+          "y_m": 3475,
+          "payload_MB": 195
+        },
+        {
+          "task_id": 24,
+          "x_m": 3614,
+          "y_m": 3428,
+          "payload_MB": 146
+        }
+      ]
+    }
+  ],
+  "end_m": [
+    2000,
+    1700
+  ],
+  "return_to_start": true
+}

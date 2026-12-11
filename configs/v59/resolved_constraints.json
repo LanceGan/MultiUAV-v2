@@ -1,0 +1,28 @@
+{
+  "spec_version": "V5.9",
+  "decision_date": "2026-12-04",
+  "task_count_balance": {
+    "status": "confirmed_by_user",
+    "mode": "exact_equal_task_count",
+    "rule": "each UAV receives exactly K/U tasks",
+    "applies_to": [
+      {
+        "U": 2,
+        "K": 12,
+        "tasks_per_uav": 6
+      },
+      {
+        "U": 3,
+        "K": 18,
+        "tasks_per_uav": 6
+      },
+      {
+        "U": 4,
+        "K": 24,
+        "tasks_per_uav": 6
+      }
+    ],
+    "scope": "main experiment assignment constraint",
+    "notes": "Unbalanced partitions remain diagnostic only and are excluded from the main comparison."
+  }
+}

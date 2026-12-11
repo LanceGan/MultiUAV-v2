@@ -1,0 +1,41 @@
+{
+  "status": "TEMPLATE_ONLY_NOT_ACTUAL_MAP_CONFIG",
+  "source": "System Model V5.9 §§4,9,16,20",
+  "map_version": null,
+  "file_format": null,
+  "coordinate_origin_xy_m": null,
+  "x_axis_m": null,
+  "y_axis_m": null,
+  "axis_order": null,
+  "grid_spacing_m": null,
+  "grid_shape": null,
+  "interpolation": null,
+  "g2a": {
+    "outage_probability_map_path": null,
+    "array_key": null,
+    "value_unit": "probability [0,1]",
+    "selected_sector_id_path": null
+  },
+  "a2g": {
+    "per_sector_mean_snr_path": null,
+    "array_key": null,
+    "snr_storage_unit": null,
+    "sector_axis": null,
+    "sector_ids": null,
+    "maximum_snr_map_path": null,
+    "best_sector_id_path": null
+  },
+  "actual_generation_config_path": null,
+  "actual_building_data_path": null,
+  "actual_sector_azimuth_deg": null,
+  "actual_map_seeds": null,
+  "actual_numeric_protocol_path": null,
+  "actual_replay_step_s": null,
+  "association_protocol": {
+    "intra_interval_switching_allowed": null,
+    "fixed_slot_duration_s": null,
+    "event_boundary_switching_rules": null
+  },
+  "required_query": "Map.query(q)->(p_G, gamma_A[21]); gamma_A must be linear mean power SNR",
+  "notes": "请按已有冻结产物填写；仅主图最大SNR和最优扇区ID不足以支持Algorithm 3。不得将null解释为默认值。"
+}

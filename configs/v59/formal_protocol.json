@@ -1,0 +1,86 @@
+{
+  "protocol_version": "V5.9-R5-edge-hold-single-seed-1",
+  "status": "implementation_validation_in_progress",
+  "seed": 20261204,
+  "determinism_rerun_same_seed": true,
+  "assignment": {
+    "decoder": "fixed_equal_blocks",
+    "warm_start": false,
+    "require_exact_equal_task_counts": true,
+    "tasks_per_uav": 6,
+    "uav_task_counts": {
+      "2": 12,
+      "3": 18,
+      "4": 24
+    }
+  },
+  "optimizer": {
+    "max_generations": 30,
+    "max_inner_calls": 60,
+    "initial_inner_candidates_max": 4,
+    "ordinary_inner_candidates_max": 2,
+    "local_candidates_max": 4,
+    "local_search_period_generations": 5,
+    "stall_generations_after_first_feasible": 8,
+    "feasible_archive_capacity": 3
+  },
+  "evaluation": {
+    "communication_execution_model": "asynchronous_action_aligned_edge_hold",
+    "edge_integration_substep_max_s": 0.05,
+    "legacy_service_lp_interval_s": 0.5,
+    "legacy_service_lp_execution_role": "diagnostic_only",
+    "phase1_repair_candidates_per_failure": 3
+  },
+  "communication_schedule": {
+    "slot": "one_a_star_movement_action",
+    "sector_association": "one_fixed_sector_per_action_while_Q_positive",
+    "association_may_continue_across_actions": true,
+    "mid_action_sector_switch": false,
+    "zero_queue_release": "immediate",
+    "integration_substep_changes_association": false,
+    "exclusive_overlap_scope": "actual_positive_queue_sector_occupation"
+  },
+  "edge_hold_fallback": {
+    "exact_milp_status": "available_small_instance_backend_not_auto_invoked",
+    "greedy_multistart_trials": 8,
+    "exact_milp_max_actions": 200,
+    "exact_milp_max_intervals": 500,
+    "exact_milp_time_limit_s": 30.0
+  },
+  "algorithm_2_search": {
+    "mode": "base_g2a_then_real_map_corridor_q_aware_astar_if_needed",
+    "conditional_sector_reservations": true,
+    "corridor_half_widths_m": [
+      50.0,
+      100.0,
+      200.0
+    ],
+    "max_expansions_per_fallback_search": 5000,
+    "state_resources": [
+      "position",
+      "time",
+      "energy",
+      "theta",
+      "cache_Q"
+    ],
+    "phase1_preupload_retries": [
+      "D0_ONLY",
+      "PREUPLOAD_HALF",
+      "PREUPLOAD_ALL_AVAILABLE"
+    ]
+  },
+  "dual_map_proxy": {
+    "segment_sample_length_m": 500.0,
+    "risk_weight_J_per_outage_s": 2000.0,
+    "risk_violation_penalty_J": 1000000.0,
+    "service_weight_J_per_MB": 1000.0
+  },
+  "frozen_inputs": {
+    "radio_map_manifest": "configs/v59/radio_map_manifest.json",
+    "system_config": "configs/v59/MultiUAV_System_Config_V5_9.json",
+    "algorithm_config": "configs/v59/MultiUAV_Algorithm_Config_V5_9.json",
+    "task_scenarios": "configs/v59/MultiUAV_Task_Scenarios_V5_1.json",
+    "resolved_constraints": "configs/v59/resolved_constraints.json"
+  },
+  "notes": "R5 edge-hold implementation profile. The old 0.05 s interval-rematching LP/BvN results are legacy prototype evidence, not executable edge-hold certificates. Same-seed rerun and final scale results remain pending implementation acceptance."
+}

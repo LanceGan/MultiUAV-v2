@@ -1,0 +1,125 @@
+{
+  "spec_version": "V5.9",
+  "source": "System Model §§16,18–21",
+  "status": "R5 edge-hold implementation profile; search hyperparameters remain provisional",
+  "algorithm_seed": null,
+  "repeat_count": null,
+  "algorithm_1": {
+    "current_decoder": "fixed_equal_blocks",
+    "historical_decoder": "top_b_split_dp",
+    "population_size": 24,
+    "max_generations_after_initialization": 30,
+    "initialization": {
+      "geometric_NN": 8,
+      "dual_map_greedy": 4,
+      "random": 12,
+      "greedy_nearest_shortlist": 4
+    },
+    "tournament_size": 3,
+    "OX_probability": 0.9,
+    "mutation_probability_per_child": 0.2,
+    "swap_mutation_probability_given_mutation": 0.5,
+    "inversion_mutation_probability_given_mutation": 0.5,
+    "proxy_elites": 2,
+    "label_beam_width": 4,
+    "service_target_fractions_between_min_and_full": [
+      0,
+      0.5,
+      1
+    ],
+    "top_B_split": 3,
+    "diversity_shortlist": 8,
+    "diversity_metric": "directed_route_edge_Jaccard",
+    "feasible_archive_capacity": 3,
+    "initial_joint_candidates_max": 4,
+    "ordinary_joint_candidates_per_generation_max": 2,
+    "local_search_period_generations": 5,
+    "local_search_on_new_best": true,
+    "local_operators": [
+      "2-opt",
+      "relocate",
+      "swap",
+      "2-opt*"
+    ],
+    "local_joint_candidates_max": 4,
+    "stall_generations_after_first_feasible": 8
+  },
+  "algorithm_2": {
+    "current_implementation": "real_map_corridor_q_aware_astar",
+    "service_cache_state_Q": true,
+    "fallback_corridor_half_widths_m": [
+      50,
+      100,
+      200
+    ],
+    "fallback_expansions_per_search": 5000,
+    "motion_grid_step_m": 10,
+    "moving_neighbors": 8,
+    "hover_duration_candidates_s": [
+      1,
+      5,
+      10
+    ],
+    "event_dependent_hover": true,
+    "level_1_expansions_max": 20000,
+    "level_2_expansions_per_corridor_max": 10000,
+    "corridor_half_widths_m": [
+      50,
+      100,
+      200
+    ],
+    "time_bucket_s": 1,
+    "outage_bucket_s": 0.25,
+    "buffer_bucket_MB": 10,
+    "labels_per_bucket": 2,
+    "buckets_only_for_search_pruning": true,
+    "heuristic": "e_c*d_lb + P_h*max(0,D_rem/C_max-d_lb/v)",
+    "C_max_bit_s": null,
+    "C_max_status": "derive valid upper bound from actual map",
+    "on_demand_paths": true,
+    "fixed_offline_candidate_path_library": false
+  },
+  "algorithm_3": {
+    "current_execution_model": "asynchronous_action_aligned_edge_hold",
+    "legacy_interval_switching_execution": false,
+    "integration_substep_max_s": 0.05,
+    "greedy_multistart_trials": 8,
+    "exact_milp_fallback_max_actions": 200,
+    "exact_milp_fallback_max_intervals": 500,
+    "top_U_active_sector_reduction": true,
+    "fast_matching_first": true,
+    "phase_I_LP": true,
+    "BvN_if_switching_permitted": true,
+    "MILP_if_fixed_slot_association": true,
+    "optional_secondary_min_service_time": true,
+    "rate_bounds_if_continuous": true,
+    "candidate_algorithm_interval_lengths_s": [
+      1,
+      0.5,
+      0.25
+    ],
+    "interval_status": "only if continuous protocol permits; not physical replay step",
+    "actual_protocol": null,
+    "per_solver_time_limit_s": null,
+    "interval_refinement_budget": null,
+    "LP_data_unit": "MB",
+    "LP_rate_unit": "MB/s",
+    "service_deficit_comparison_tolerance_MB": 1e-06
+  },
+  "algorithm_4": {
+    "max_inner_calls_total": 60,
+    "max_initial_planning_priority_attempts": 3,
+    "max_restore_rounds": 8,
+    "max_refine_rounds": 5,
+    "max_trajectory_proposals_per_round": 3,
+    "max_allocation_calls_per_inner": 40,
+    "energy_improvement_tolerance_J": 1,
+    "service_deficit_comparison_tolerance_MB": 1e-06,
+    "hover_shorten_fraction": 0.5,
+    "shared_budget_includes_initial_local_retry": true,
+    "independent_synchronous_simulator": false,
+    "preserve_best_feasible": true,
+    "log_before_first_feasible": "NA"
+  },
+  "pending": "超参数未经过真实地图验证；未规定的随机种子、重复次数及求解器内部预算保持null。"
+}

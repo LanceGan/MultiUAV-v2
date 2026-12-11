@@ -1,0 +1,26 @@
+{
+  "name": "Cao EEAP-PSO + DP, V5.9 multi-UAV adaptation",
+  "source_algorithm": "Jiangling Cao et al., Algorithm 2 and Sec. IV-C",
+  "paper_hyperparameters": {
+    "particles": 50,
+    "iterations": 100,
+    "n_opt": 20,
+    "w_max": 1.2,
+    "w_min": 0.3,
+    "alpha_p": 0.2,
+    "c1": 0.8,
+    "c2": 2.2
+  },
+  "adaptation": {
+    "route_count": "uav_count",
+    "decoder": "exact_equal_blocks_when_equal_task_count_is_enabled",
+    "initialization": "one_nearest_neighbor_and_remaining_unique_random",
+    "cheap_cost": "dual_radio_map_route_proxy",
+    "full_evaluation": "unchanged_v59_joint_evaluator",
+    "max_inner_calls": 60,
+    "initial_full_candidates": 4,
+    "ordinary_full_candidates": 2,
+    "local_full_candidates": 4,
+    "local_max_rounds": 6
+  }
+}

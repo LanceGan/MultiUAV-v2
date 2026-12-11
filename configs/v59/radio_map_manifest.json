@@ -1,0 +1,126 @@
+{
+  "status": "ACTUAL_FROZEN_MAP",
+  "source": "V5.9 experiment package with maps frozen on 2026-12-04",
+  "map_version": "v59-frozen-20261204",
+  "file_format": "npz",
+  "coordinate_origin_xy_m": [
+    0,
+    0
+  ],
+  "x_axis_m": "x_m",
+  "y_axis_m": "y_m",
+  "axis_order": "[y, x]",
+  "grid_spacing_m": 5,
+  "grid_shape": [
+    801,
+    801
+  ],
+  "interpolation": {
+    "g2a": "bilinear in outage probability",
+    "a2g": "bilinear in each sector's linear mean-power SNR, then rank sectors"
+  },
+  "map_files": {
+    "g2a": "results/v43_radio_maps_20261203_d150_f025_dlul10mhz_h10_60m/RadioMap_G2A.npz",
+    "a2g": "results/v43_radio_maps_20261203_d150_f025_dlul10mhz_h10_60m/RadioMap_A2G.npz"
+  },
+  "g2a": {
+    "outage_probability_map_path": "results/v43_radio_maps_20261203_d150_f025_dlul10mhz_h10_60m/RadioMap_G2A.npz",
+    "array_key": "outage_probability",
+    "coverage_probability_array_key": "coverage_probability",
+    "value_unit": "probability [0,1]",
+    "selected_sector_id_path": "results/v43_radio_maps_20261203_d150_f025_dlul10mhz_h10_60m/RadioMap_G2A.npz",
+    "selected_sector_id_key": "selected_sector"
+  },
+  "a2g": {
+    "per_sector_mean_snr_path": "results/v43_radio_maps_20261203_d150_f025_dlul10mhz_h10_60m/RadioMap_A2G.npz",
+    "array_key": "sector_mean_snr_linear",
+    "snr_storage_unit": "linear mean-power SNR (dimensionless)",
+    "sector_axis": 2,
+    "sector_ids": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20
+    ],
+    "maximum_snr_map_path": "results/v43_radio_maps_20261203_d150_f025_dlul10mhz_h10_60m/RadioMap_A2G.npz",
+    "maximum_snr_linear_key": "mean_snr_linear",
+    "maximum_snr_db_key": "mean_snr_db",
+    "best_sector_id_path": "results/v43_radio_maps_20261203_d150_f025_dlul10mhz_h10_60m/RadioMap_A2G.npz",
+    "best_sector_id_key": "selected_sector"
+  },
+  "actual_generation_config_path": "configs/v43/dual_radio_maps.json",
+  "actual_building_data_path": "results/v43_radio_maps_20261203_d150_f025_dlul10mhz_h10_60m/RadioMap_G2A.npz",
+  "actual_building_data_key": "building_boxes_m",
+  "actual_sector_azimuth_deg": [
+    [
+      -120,
+      0,
+      120
+    ],
+    [
+      -120,
+      0,
+      120
+    ],
+    [
+      -120,
+      0,
+      120
+    ],
+    [
+      -120,
+      0,
+      120
+    ],
+    [
+      -120,
+      0,
+      120
+    ],
+    [
+      -120,
+      0,
+      120
+    ],
+    [
+      -120,
+      0,
+      120
+    ]
+  ],
+  "sector_index_mapping": "3 * GBS index + boresight index, zero-based",
+  "actual_map_seeds": {
+    "building_seed": 1,
+    "fading_seed": 20261203
+  },
+  "actual_numeric_protocol_paths": [
+    "results/v43_radio_maps_20261203_d150_f025_dlul10mhz_h10_60m/RadioMap_G2A.metadata.json",
+    "results/v43_radio_maps_20261203_d150_f025_dlul10mhz_h10_60m/RadioMap_A2G.metadata.json"
+  ],
+  "actual_replay_step_s": null,
+  "association_protocol": {
+    "intra_interval_switching_allowed": null,
+    "fixed_slot_duration_s": null,
+    "event_boundary_switching_rules": null
+  },
+  "geometry_sha256": "42c6765d5a29ea7aa1eedce8540fcc85ba27c7c068bdfc83d1c60d6a64f1e504",
+  "required_query": "Map.query(q)->(p_G, gamma_A[21]); gamma_A is linear mean-power SNR",
+  "notes": "The V5.9 background table is not a map-generation instruction. These are the user-frozen 10 MHz maps with 2400 buildings, 25% footprint, and 10-60 m heights. Replay step and switching protocol remain null rather than inferred."
+}

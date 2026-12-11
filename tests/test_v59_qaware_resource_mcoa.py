@@ -1,0 +1,166 @@
+"""Tests for Level-1/Level-2 Q-aware resource MCO-A*."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from v59.resource_mcoa import (
+    QAwareResourceMCOAConfig,
+    QAwareResourceMCOAStarPlanner,
+)
+
+
+MB = 8_000_000
+
+
+class _SyntheticRadio:
+    def __init__(self):
+        self.x_m = np.arange(0.0, 21.0, 10.0)
+        self.y_m = np.arange(0.0, 21.0, 10.0)
+        self.grid_spacing_m = 10.0
+
+    def g2a_outage_many(self, points_m):
+        return np.zeros(len(np.atleast_2d(points_m)), dtype=float)
+
+
+def _planner(*, allow_level2=True):
+    def service_fn(action):
+        midpoint_y = 0.5 * (action.start_m[1] + action.stop_m[1])
+        megabytes = 50.0 if abs(midpoint_y - 10.0) < 1e-9 else 54.0
+        return megabytes * MB, 0
+
+    return QAwareResourceMCOAStarPlanner(
+        _SyntheticRadio(),
+        config=QAwareResourceMCOAConfig(
+            step_m=10.0,
+            speed_m_s=20.0,
+            energy_per_m=1.0,
+            stable_outage_threshold=0.5,
+            max_contiguous_outage_s=5.0,
+            max_expansions=100_000,
+            max_labels_per_node=256,
+            buffer_limit_bits=500 * MB,
+            upload_interval_s=0.05,
+        ),
+        service_fn=service_fn,
+        allow_level2=allow_level2,
+    )
+
+
+def test_level1_keeps_short_path_when_service_is_sufficient():
+    planner = _planner()
+    leg = planner.plan_q_leg(
+        (0.0, 10.0),
+        (20.0, 10.0),
+        target_radius_m=0.0,
+        exact_target=True,
+        initial_theta_s=0.0,
+        initial_cache_bits=370 * MB,
+        target_cache_bits=300 * MB,
+    )
+    assert leg.feasible
+    assert leg.level == "LEVEL_1"
+    assert not leg.qaware_triggered
+    assert leg.length_m == 20.0
+    assert leg.cache_out_bits == 270 * MB
+
+
+def test_level2_detours_only_when_short_path_service_is_insufficient():
+    planner = _planner()
+    leg = planner.plan_q_leg(
+        (0.0, 10.0),
+        (20.0, 10.0),
+        target_radius_m=0.0,
+        exact_target=True,
+        initial_theta_s=0.0,
+        initial_cache_bits=450 * MB,
+        target_cache_bits=300 * MB,
+    )
+    assert leg.feasible
+    assert leg.level == "LEVEL_2"
+    assert leg.qaware_triggered
+    assert leg.length_m > 20.0
+    assert leg.predicted_service_bits >= 150 * MB
+    assert leg.cache_out_bits <= 300 * MB
+
+
+def test_level1_only_reports_insufficient_service_without_detour():
+    planner = _planner(allow_level2=False)
+    leg = planner.plan_q_leg(
+        (0.0, 10.0),
+        (20.0, 10.0),
+        target_radius_m=0.0,
+        exact_target=True,
+        initial_theta_s=0.0,
+        initial_cache_bits=450 * MB,
+        target_cache_bits=300 * MB,
+    )
+    assert not leg.feasible
+    assert leg.status == "INSUFFICIENT_SERVICE"
+    assert leg.qaware_triggered
+
+
+def test_route_propagates_cache_across_task_collection_and_return():
+    planner = _planner()
+    plan = planner.plan_closed_route(
+        depot_xy_m=(0.0, 10.0),
+        task_xy_m={1: (10.0, 10.0), 2: (20.0, 10.0)},
+        task_ids=(1, 2),
+        acceptance_radius_m=1.0,
+        payload_bits={1: 200 * MB, 2: 200 * MB},
+    )
+    assert plan["final_cache_bits"] == 0.0
+    assert plan["qaware_trigger_count"] >= 1
+    assert plan["qaware_success_count"] >= 1
+    assert all(
+        leg["cache_after_collection_bits"] <= 500 * MB + 1e-6
+        for leg in plan["legs"]
+    )
+
+
+def test_qaware_energy_cache_tradeoff_labels_are_nondominated():
+    planner = _planner()
+    assert not planner._q_label_dominates(
+        10.0,
+        0.0,
+        40.0,
+        12.0,
+        0.0,
+        20.0,
+    )
+    assert not planner._q_label_dominates(
+        12.0,
+        0.0,
+        20.0,
+        10.0,
+        0.0,
+        40.0,
+    )
+    assert planner._q_label_dominates(
+        10.0,
+        0.0,
+        20.0,
+        12.0,
+        0.0,
+        30.0,
+    )
+    assert not planner._q_label_dominates(
+        10.0,
+        0.0,
+        20.0,
+        12.0,
+        0.0,
+        30.0,
+        time_a=1.0,
+        time_b=1.5,
+    )
+    assert planner._q_label_dominates(
+        10.0,
+        0.0,
+        20.0,
+        12.0,
+        0.0,
+        30.0,
+        time_a=1.5,
+        time_b=1.5,
+    )

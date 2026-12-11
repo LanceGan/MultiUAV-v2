@@ -1,0 +1,211 @@
+{
+  "spec_version": "V5.9",
+  "source": "MultiUAV_System_Model_V5_9.md §§1–9,14",
+  "status": "现行模型参数；候选起降点、任务实例及实施约定分别标注；地图实际manifest优先",
+  "units": {
+    "distance": "m",
+    "time": "s",
+    "energy": "J",
+    "data": "bit",
+    "rate": "bit/s",
+    "bits_per_MB": 8000000
+  },
+  "scenario": {
+    "region_x_m": [
+      0,
+      4000
+    ],
+    "region_y_m": [
+      0,
+      4000
+    ],
+    "uav_task_counts": [
+      {
+        "U": 2,
+        "K": 12
+      },
+      {
+        "U": 3,
+        "K": 18
+      },
+      {
+        "U": 4,
+        "K": 24
+      }
+    ],
+    "task_counts_status": "confirmed_by_user",
+    "task_file": "MultiUAV_Task_Scenarios_V5_1.json",
+    "depot_xy_m": [
+      2000,
+      1700
+    ],
+    "depot_status": "confirmed_by_user",
+    "return_to_start": true,
+    "all_uavs_nonempty_routes": true,
+    "nonempty_routes_status": "implementation_convention",
+    "task_acceptance_radius_m": 10,
+    "instantaneous_collection": true,
+    "collect_on_first_entry_current_target": true
+  },
+  "uav": {
+    "altitude_m": 100,
+    "cruise_speed_m_s": 20,
+    "hover_speed_m_s": 0,
+    "start_time_s": 0,
+    "deadline_s": 1000,
+    "usable_propulsion_energy_J": 500000,
+    "battery_reserve_deduction_J": 0,
+    "reserve_status": "implementation_convention",
+    "min_safety_distance_m": 10,
+    "initial_safety_exemption_s": 3,
+    "return_safety_exemption": false,
+    "return_safety_status": "implementation_convention_pending_confirmation",
+    "finished_uav_exits_active_system": true,
+    "finish_requires_all_tasks_depot_and_empty_buffer": true
+  },
+  "data": {
+    "payload_min_MB": 100,
+    "payload_max_MB": 300,
+    "integer_payload": true,
+    "load_tiers": false,
+    "buffer_capacity_MB": 500,
+    "buffer_capacity_bit": 4000000000,
+    "position_seed": 20261203,
+    "payload_seed": 20261204,
+    "sampling_status": "existing fixed candidate instances; do not resample for comparison"
+  },
+  "communication": {
+    "g2a_sinr_threshold_dB": 0,
+    "stable_outage_probability_strictly_below": 0.5,
+    "max_contiguous_expected_outage_s": 5,
+    "g2a_a2g_independent_association": true,
+    "g2a_shared_control_resources": true,
+    "a2g_dynamic_intersector_interference": false,
+    "a2g_exclusive_sector": true,
+    "max_sectors_per_uav": 1,
+    "positive_buffer_active_requires_one_sector": true,
+    "release_empty_buffer": true,
+    "a2g_rate_model": "bandwidth_Hz * log2(1 + mean_linear_SNR)",
+    "deterministic_planning_and_actual_rate": true,
+    "allow_effective_rate_control": true,
+    "switching_cost": 0,
+    "intra_interval_switching_allowed": false,
+    "action_aligned_edge_hold": true,
+    "switching_status": "confirmed_by_user",
+    "bandwidth_Hz": 10000000,
+    "uav_rf_power_W": 0.1,
+    "small_scale_fading_independent_sampling": true,
+    "resample_fading_in_main_run": false
+  },
+  "propulsion": {
+    "P0_W": 79.86,
+    "Pi_W": 88.63,
+    "Utip_m_s": 120,
+    "v0_m_s": 4.03,
+    "d0": 0.6,
+    "rho_kg_m3": 1.225,
+    "s": 0.05,
+    "A_m2": 0.503,
+    "P_hover_W": 168.49,
+    "P_cruise_W": 178.30026668719796,
+    "e_cruise_J_m": 8.915013334359898,
+    "objective": "sum propulsion energy only",
+    "include_communication_energy": false,
+    "include_auxiliary_energy": false,
+    "include_actual_takeoff_landing_energy": false
+  },
+  "map_background_reference_only": {
+    "status": "prior documented background; NOT actual map generation config; do not regenerate",
+    "gbs_height_m": 25,
+    "ground_height_m": 0,
+    "gbs_count": 7,
+    "sectors_per_gbs": 3,
+    "sector_count": 21,
+    "gbs_xyz_m": [
+      [
+        2000,
+        2000,
+        25
+      ],
+      [
+        3212.44,
+        2700,
+        25
+      ],
+      [
+        2000,
+        3400,
+        25
+      ],
+      [
+        787.56,
+        2700,
+        25
+      ],
+      [
+        787.56,
+        1300,
+        25
+      ],
+      [
+        2000,
+        600,
+        25
+      ],
+      [
+        3212.44,
+        1300,
+        25
+      ]
+    ],
+    "gbs_coordinates_note": "rounded documented coordinates",
+    "carrier_frequency_Hz": 2000000000,
+    "sector_tx_power_dBm": 46,
+    "uav_tx_power_dBm": 20,
+    "uav_NF_dB": 9,
+    "gbs_NF_dB": 5,
+    "g2a_noise_dBm": -91.99,
+    "a2g_noise_dBm": -95.99,
+    "pathloss": "RMa-AV",
+    "geometric_blockage": true,
+    "shadowing": false,
+    "rician_K_dB": 15,
+    "nlos_fading": "Rayleigh",
+    "building_count": 800,
+    "building_density_km2": 50,
+    "building_area_fraction": 0.2,
+    "building_square_side_m": 63.245553203367585,
+    "building_height_rayleigh_scale_m": 30,
+    "building_height_clip_m": [
+      5,
+      40
+    ],
+    "array_vertical_elements": 8,
+    "array_horizontal_elements": 1,
+    "element_spacing_m": 0.075,
+    "element_max_gain_dBi": 8,
+    "element_HPBW_horizontal_deg": 65,
+    "element_HPBW_vertical_deg": 65,
+    "max_attenuation_dB": 30,
+    "downtilt_deg": 12,
+    "uav_gain_dBi": 0,
+    "prior_grid_step_m": 5,
+    "prior_grid_shape": [
+      801,
+      801
+    ],
+    "prior_pilot_samples": 10000,
+    "prior_evaluation_samples": 10000,
+    "absolute_sector_azimuth_deg": null,
+    "actual_map_config": "radio_map_manifest_template_V5_9.json"
+  },
+  "baselines": {
+    "DRL": [
+      "TD3",
+      "D3QN"
+    ],
+    "D3QN_reference": "Energy Minimization for Cellular-Connected UAV: From Optimization to Deep Reinforcement Learning, Zhan & Zeng, IEEE TWC 2022",
+    "TD3_reference": null,
+    "other_baselines": null
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "name": "Cao-native MCO-A* + EEAP-PSO",
+  "status": "algorithm-reproduction; multi-UAV fixed-six adaptation",
+  "source_algorithm": {
+    "mcoa_state": "grid_x, grid_y, discretized cumulative outage duration",
+    "mcoa_motion": "eight-neighbour fixed-resolution grid action",
+    "mcoa_cost": "horizontal path distance",
+    "mcoa_heuristic": "Euclidean distance to target",
+    "pso_selection": "dynamic inertia + pBest + gBest",
+    "pso_crossover": "OX",
+    "pso_local": "full 2-opt until no MCO-matrix improvement"
+  },
+  "paper_hyperparameters": {
+    "particles": 50,
+    "iterations": 100,
+    "n_opt": 20,
+    "w_max": 1.2,
+    "w_min": 0.3,
+    "alpha_p": 0.2,
+    "c1": 0.8,
+    "c2": 2.2
+  },
+  "current_problem_adaptation": {
+    "single_uav_multiple_trips": "U UAVs with one fixed-six-task route each",
+    "mcoa_grid_step_m": 10.0,
+    "outage_bucket_s": 0.5,
+    "risk_integration": "paper_average",
+    "risk_integration_is_frozen": true,
+    "per_leg_outage_state_restarts_at_zero": true,
+    "pso_objective": "sum of precomputed directed MCO-A* propulsion energy",
+    "final_common_validation": "edge-hold + A2G upload + collision + deadline + battery"
+  },
+  "notes": [
+    "Outage threshold and maximum contiguous outage duration are read from the frozen V5.9 system configuration.",
+    "The MCO-A* path planner is independent from the proposed Q-aware service fallback.",
+    "All-pairs MCO-A* trajectories are cached; final candidates are certified by the unchanged joint evaluator."
+  ]
+}
