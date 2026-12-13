@@ -114,9 +114,16 @@ def fitness_key(record: dict) -> tuple:
             x_key(record),
         )
     if status == "NOT_FOUND":
+        deficit_known = bool(record.get("service_deficit_known"))
         return (
             2,
-            float(record.get("service_deficit_bits") or 0.0),
+            0 if deficit_known else 1,
+            (
+                float(record["service_deficit_bits"])
+                if deficit_known
+                and record.get("service_deficit_bits") is not None
+                else math.inf
+            ),
             x_key(record),
         )
     return (
@@ -413,6 +420,37 @@ def _history_row(
         int(record.get("qaware_feedback_replans", 0) or 0)
         for record in evaluated_candidates
     )
+    qaware_leg_attempts = sum(
+        int(record.get("qaware_resource_mcoa_leg_attempts", 0) or 0)
+        for record in evaluated_candidates
+    )
+    qaware_l1_search_failures = sum(
+        int(
+            record.get("qaware_resource_mcoa_l1_search_failures", 0)
+            or 0
+        )
+        for record in evaluated_candidates
+    )
+    qaware_truncated_feasible_legs = sum(
+        int(
+            record.get(
+                "qaware_resource_mcoa_truncated_feasible_legs",
+                0,
+            )
+            or 0
+        )
+        for record in evaluated_candidates
+    )
+    qaware_truncated_no_goal_legs = sum(
+        int(
+            record.get(
+                "qaware_resource_mcoa_truncated_no_goal_legs",
+                0,
+            )
+            or 0
+        )
+        for record in evaluated_candidates
+    )
     service_margins = [
         float(record["qaware_minimum_service_margin_bits"])
         for record in evaluated_candidates
@@ -462,6 +500,10 @@ def _history_row(
         "local_accepted": local_accepted,
         "qaware_trigger_candidates": qaware_trigger_candidates,
         "qaware_level2_successes": qaware_level2_successes,
+        "qaware_leg_attempts": qaware_leg_attempts,
+        "qaware_l1_search_failures": qaware_l1_search_failures,
+        "qaware_truncated_feasible_legs": qaware_truncated_feasible_legs,
+        "qaware_truncated_no_goal_legs": qaware_truncated_no_goal_legs,
         "qaware_feedback_replans": feedback_replans,
         "qaware_minimum_service_margin_bits": (
             min(service_margins) if service_margins else None

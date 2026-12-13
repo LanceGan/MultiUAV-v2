@@ -99,8 +99,14 @@ def evaluate_route_partition(
         "resource_mcoa_labels_pruned": 0,
         "qaware_resource_mcoa_calls": 0,
         "qaware_resource_mcoa_expansions": 0,
+        "qaware_resource_mcoa_leg_attempts": 0,
         "qaware_resource_mcoa_triggers": 0,
         "qaware_resource_mcoa_successes": 0,
+        "qaware_resource_mcoa_l1_search_failures": 0,
+        "qaware_resource_mcoa_l2_successes": 0,
+        "qaware_resource_mcoa_truncated_feasible_legs": 0,
+        "qaware_resource_mcoa_truncated_no_goal_legs": 0,
+        "qaware_resource_mcoa_heuristic_target_invalid": 0,
     }
     if planner_mode not in {
         "service_aware",
@@ -111,6 +117,38 @@ def evaluate_route_partition(
     }:
         raise ValueError("unknown route planner mode")
     planning_started_at = time.perf_counter()
+    qaware_leg_diagnostics: list[dict] = []
+
+    def planning_failure_response(planned: dict) -> dict:
+        diagnostics_legs = list(
+            planned.get("leg_diagnostics")
+            or planned.get("legs")
+            or ()
+        )
+        failure = dict(planned.get("planning_failure") or {})
+        message = str(
+            failure.get("diagnostic")
+            or planned.get("diagnostic")
+            or "route planning failed"
+        )
+        return {
+            "status": "NOT_FOUND",
+            "diagnostic": message,
+            "runtime_s": time.perf_counter() - started,
+            "diagnostics": {
+                "timings_s": {
+                    "planning": time.perf_counter() - planning_started_at,
+                    "collision_repair": 0.0,
+                    "edge_hold": 0.0,
+                },
+                "planning": dict(planning_stats),
+                "qaware_leg_diagnostics": diagnostics_legs,
+                "qaware_planning_failure": failure or None,
+                "edge_hold_scheduling_calls": 0,
+                "edge_hold_greedy_trials": 0,
+                "collision_repair_attempts": 0,
+            },
+        }
     scenario = scenarios.scenario_for_u(uav_count)
     task_by_id = {task.task_id: task for task in scenario.tasks}
     routes = tuple(tuple(int(task_id) for task_id in route) for route in routes)
@@ -179,19 +217,64 @@ def evaluate_route_partition(
                     reserved_sector_intervals=reserved_sector_intervals,
                     uav_index=uav_index,
                 )
-                planning_stats["qaware_resource_mcoa_calls"] += (
-                    len(task_ids) + 1
+                leg_diagnostics = list(
+                    planned.get("leg_diagnostics")
+                    or planned.get("legs")
+                    or ()
+                )
+                qaware_leg_diagnostics.extend(leg_diagnostics)
+                planning_stats["qaware_resource_mcoa_calls"] += len(
+                    leg_diagnostics
+                )
+                planning_stats["qaware_resource_mcoa_leg_attempts"] += len(
+                    leg_diagnostics
                 )
                 planning_stats["qaware_resource_mcoa_expansions"] += sum(
-                    int(leg.get("expansions", 0))
-                    for leg in planned.get("legs", ())
+                    int(leg.get("expansions", 0) or 0)
+                    for leg in leg_diagnostics
                 )
                 planning_stats["qaware_resource_mcoa_triggers"] += int(
-                    planned.get("qaware_trigger_count", 0)
+                    planned.get("qaware_trigger_count", 0) or 0
                 )
                 planning_stats["qaware_resource_mcoa_successes"] += int(
-                    planned.get("qaware_success_count", 0)
+                    planned.get("qaware_success_count", 0) or 0
                 )
+                planning_stats[
+                    "qaware_resource_mcoa_l2_successes"
+                ] += sum(
+                    bool(leg.get("feasible"))
+                    and bool(leg.get("level2_triggered"))
+                    for leg in leg_diagnostics
+                )
+                planning_stats[
+                    "qaware_resource_mcoa_l1_search_failures"
+                ] += sum(
+                    leg.get("level1_outcome") == "SEARCH_FAILED"
+                    for leg in leg_diagnostics
+                )
+                planning_stats[
+                    "qaware_resource_mcoa_truncated_feasible_legs"
+                ] += sum(
+                    bool(leg.get("best_goal_found"))
+                    and not bool(leg.get("search_complete"))
+                    for leg in leg_diagnostics
+                )
+                planning_stats[
+                    "qaware_resource_mcoa_truncated_no_goal_legs"
+                ] += sum(
+                    not bool(leg.get("best_goal_found"))
+                    and leg.get("truncation_reason") is not None
+                    for leg in leg_diagnostics
+                )
+                planning_stats[
+                    "qaware_resource_mcoa_heuristic_target_invalid"
+                ] += sum(
+                    leg.get("level1_outcome")
+                    == "HEURISTIC_TARGET_INVALID"
+                    for leg in leg_diagnostics
+                )
+                if planned.get("planning_status", "OK") != "OK":
+                    return planning_failure_response(planned)
             elif planner_mode == "resource_mcoa":
                 if resource_mcoa_planner is None:
                     raise ValueError(
@@ -711,5 +794,6 @@ def evaluate_route_partition(
             "collision_repair_attempts": len(
                 repair_report.get("attempts", ())
             ),
+                "qaware_leg_diagnostics": qaware_leg_diagnostics,
         },
     }

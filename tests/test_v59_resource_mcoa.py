@@ -26,7 +26,15 @@ class _SyntheticContinuousRadio:
         )
 
 
-def _planner(outage_fn, *, max_theta=5.0, energy_per_m=2.0, max_m=40.0):
+def _planner(
+    outage_fn,
+    *,
+    max_theta=5.0,
+    energy_per_m=2.0,
+    max_m=40.0,
+    max_expansions=100_000,
+    max_labels_per_node=256,
+):
     return ResourceMCOAStarPlanner(
         _SyntheticContinuousRadio(outage_fn, max_m=max_m),
         config=ResourceMCOAConfig(
@@ -35,7 +43,8 @@ def _planner(outage_fn, *, max_theta=5.0, energy_per_m=2.0, max_m=40.0):
             energy_per_m=energy_per_m,
             stable_outage_threshold=0.5,
             max_contiguous_outage_s=max_theta,
-            max_expansions=100_000,
+            max_expansions=max_expansions,
+            max_labels_per_node=max_labels_per_node,
         ),
     )
 
@@ -203,3 +212,46 @@ def test_resource_mcoa_matches_exhaustive_small_grid_reference():
 
     visit(start_node, {start_node}, 0.0, 0.0)
     assert abs(leg.length_m - best_length) < 1e-6
+
+
+def test_resource_mcoa_uses_multiple_legal_start_connectors():
+    def outage(x, y):
+        return 0.9 if x < 15.0 and abs(x - y) < 2.0 else 0.0
+
+    planner = _planner(outage, max_theta=0.2)
+    leg = planner.plan_leg(
+        (5.0, 5.0),
+        (30.0, 30.0),
+        target_radius_m=0.0,
+        exact_target=True,
+    )
+    assert leg.feasible
+    assert leg.start_connector_count >= 2
+
+
+def test_resource_mcoa_stops_at_first_target_circle_entry():
+    planner = _planner(lambda x, y: 0.0)
+    leg = planner.plan_leg(
+        (0.0, 10.0),
+        (20.0, 10.0),
+        target_radius_m=5.0,
+        exact_target=False,
+    )
+    assert leg.feasible
+    assert leg.first_entry_enforced
+    assert abs(leg.points_m[-1][0] - 15.0) < 1e-6
+    assert abs(leg.length_m - 15.0) < 1e-6
+
+
+def test_resource_mcoa_start_inside_target_disk_is_absorbed_immediately():
+    planner = _planner(lambda x, y: 0.0)
+    leg = planner.plan_leg(
+        (19.0, 10.0),
+        (20.0, 10.0),
+        target_radius_m=5.0,
+        exact_target=False,
+    )
+    assert leg.feasible
+    assert leg.first_entry_enforced
+    assert leg.length_m == 0.0
+    assert len(leg.actions) == 1

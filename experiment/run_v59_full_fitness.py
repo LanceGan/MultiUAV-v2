@@ -99,6 +99,18 @@ def main(argv=None) -> int:
         default="qaware_resource_mcoa",
     )
     parser.add_argument("--disable-level2", action="store_true")
+    parser.add_argument("--level1-max-expansions", type=int, default=10_000)
+    parser.add_argument(
+        "--level1-max-labels-per-node",
+        type=int,
+        default=128,
+    )
+    parser.add_argument("--level2-max-expansions", type=int, default=10_000)
+    parser.add_argument(
+        "--level2-max-labels-per-node",
+        type=int,
+        default=128,
+    )
     parser.add_argument(
         "--max-full-evaluations",
         type=int,
@@ -246,6 +258,10 @@ def main(argv=None) -> int:
         workers=args.workers,
         planner_mode=args.planner_mode,
         allow_level2=not args.disable_level2,
+        level1_max_expansions=args.level1_max_expansions,
+        level1_max_labels_per_node=args.level1_max_labels_per_node,
+        level2_max_expansions=args.level2_max_expansions,
+        level2_max_labels_per_node=args.level2_max_labels_per_node,
     )
     started_at = time.perf_counter()
     try:
@@ -293,8 +309,12 @@ def main(argv=None) -> int:
                                 "max_contiguous_expected_outage_s"
                             ]
                         ),
-                        max_expansions=10_000,
-                        max_labels_per_node=128,
+                        max_expansions=args.level1_max_expansions,
+                        max_labels_per_node=args.level1_max_labels_per_node,
+                        level2_max_expansions=args.level2_max_expansions,
+                        level2_max_labels_per_node=(
+                            args.level2_max_labels_per_node
+                        ),
                         buffer_limit_bits=int(
                             system["data"]["buffer_capacity_bit"]
                         ),
@@ -379,6 +399,7 @@ def main(argv=None) -> int:
         "makespan_s",
         "failure_reason",
         "service_deficit_bits",
+        "service_deficit_known",
         "max_contiguous_expected_outage_s",
         "minimum_safety_distance_m",
         "base_astar_calls",
@@ -392,6 +413,13 @@ def main(argv=None) -> int:
         "qaware_resource_mcoa_expansions",
         "qaware_resource_mcoa_triggers",
         "qaware_resource_mcoa_successes",
+        "qaware_resource_mcoa_leg_attempts",
+        "qaware_resource_mcoa_l1_search_failures",
+        "qaware_resource_mcoa_l2_successes",
+        "qaware_resource_mcoa_truncated_feasible_legs",
+        "qaware_resource_mcoa_truncated_no_goal_legs",
+        "qaware_resource_mcoa_heuristic_target_invalid",
+        "qaware_leg_diagnostics",
         "qaware_feedback_attempts",
         "qaware_feedback_replans",
         "qaware_feedback_final_margins_bits",
@@ -437,6 +465,10 @@ def main(argv=None) -> int:
         "local_accepted",
         "qaware_trigger_candidates",
         "qaware_level2_successes",
+        "qaware_leg_attempts",
+        "qaware_l1_search_failures",
+        "qaware_truncated_feasible_legs",
+        "qaware_truncated_no_goal_legs",
         "qaware_feedback_replans",
         "qaware_minimum_service_margin_bits",
         "peak_queue_bits_max",
@@ -463,6 +495,10 @@ def main(argv=None) -> int:
         "workers": args.workers,
         "planner_mode": args.planner_mode,
         "allow_level2": not args.disable_level2,
+        "level1_max_expansions": args.level1_max_expansions,
+        "level1_max_labels_per_node": args.level1_max_labels_per_node,
+        "level2_max_expansions": args.level2_max_expansions,
+        "level2_max_labels_per_node": args.level2_max_labels_per_node,
         "max_full_evaluations": config.max_full_evaluations,
         "full_evaluations": result.full_evaluations,
         "cache_hits": sum(bool(record["cache_hit"]) for record in result.evaluated),

@@ -25,6 +25,10 @@ def _init_worker(
     service_lp_interval_s: float,
     planner_mode: str,
     allow_level2: bool,
+    level1_max_expansions: int,
+    level1_max_labels_per_node: int,
+    level2_max_expansions: int,
+    level2_max_labels_per_node: int,
 ) -> None:
     global _WORKER_CONTEXT
     root_path = Path(root)
@@ -47,6 +51,10 @@ def _init_worker(
         "service_lp_interval_s": float(service_lp_interval_s),
         "planner_mode": planner_mode,
         "allow_level2": bool(allow_level2),
+        "level1_max_expansions": int(level1_max_expansions),
+        "level1_max_labels_per_node": int(level1_max_labels_per_node),
+        "level2_max_expansions": int(level2_max_expansions),
+        "level2_max_labels_per_node": int(level2_max_labels_per_node),
     }
 
 
@@ -87,6 +95,8 @@ def compact_inner_result(inner: dict) -> dict:
         for value in (*final_queues, *planning_final_queues)
         if value is not None
     ]
+    service_deficit_known = bool(deficits)
+    service_deficit_bits = max(deficits) if deficits else None
     qaware_feedback = inner.get("qaware_feedback") or {}
     feedback_attempts = qaware_feedback.get("attempts") or ()
     buffer_limit_bits = upload.get("buffer_limit_bits")
@@ -95,6 +105,9 @@ def compact_inner_result(inner: dict) -> dict:
         for route in route_results
         for leg in route.get("service_legs", ())
     ]
+    qaware_leg_diagnostics = list(
+        diagnostics.get("qaware_leg_diagnostics") or ()
+    )
     d_req_values = []
     for leg in qaware_legs:
         cache_start = float(leg.get("cache_at_leg_start_bits", 0.0))
@@ -128,7 +141,8 @@ def compact_inner_result(inner: dict) -> dict:
         "makespan_s": inner.get("makespan_s"),
         "checks": inner.get("checks"),
         "failure_reason": _failure_reason(inner),
-        "service_deficit_bits": max(deficits, default=0.0),
+        "service_deficit_bits": service_deficit_bits,
+        "service_deficit_known": service_deficit_known,
         "max_contiguous_expected_outage_s": (
             max(
                 float(route["g2a"]["max_theta_s"])
@@ -228,6 +242,40 @@ def compact_inner_result(inner: dict) -> dict:
                 "qaware_resource_mcoa_successes", 0
             )
         ),
+        "qaware_resource_mcoa_leg_attempts": int(
+            diagnostics.get("planning", {}).get(
+                "qaware_resource_mcoa_leg_attempts", 0
+            )
+        ),
+        "qaware_resource_mcoa_l1_search_failures": int(
+            diagnostics.get("planning", {}).get(
+                "qaware_resource_mcoa_l1_search_failures", 0
+            )
+        ),
+        "qaware_resource_mcoa_l2_successes": int(
+            diagnostics.get("planning", {}).get(
+                "qaware_resource_mcoa_l2_successes", 0
+            )
+        ),
+        "qaware_resource_mcoa_truncated_feasible_legs": int(
+            diagnostics.get("planning", {}).get(
+                "qaware_resource_mcoa_truncated_feasible_legs", 0
+            )
+        ),
+        "qaware_resource_mcoa_truncated_no_goal_legs": int(
+            diagnostics.get("planning", {}).get(
+                "qaware_resource_mcoa_truncated_no_goal_legs", 0
+            )
+        ),
+        "qaware_resource_mcoa_heuristic_target_invalid": int(
+            diagnostics.get("planning", {}).get(
+                "qaware_resource_mcoa_heuristic_target_invalid", 0
+            )
+        ),
+        "qaware_leg_diagnostics": qaware_leg_diagnostics,
+        "qaware_planning_failure": (
+            diagnostics.get("qaware_planning_failure")
+        ),
         "qaware_feedback_attempts": len(feedback_attempts),
         "qaware_feedback_replans": max(0, len(feedback_attempts) - 1),
         "qaware_feedback_final_margins_bits": (
@@ -294,8 +342,18 @@ def _evaluate_worker(routes: tuple[tuple[int, ...], ...]) -> dict:
                             "max_contiguous_expected_outage_s"
                         ]
                     ),
-                    max_expansions=10_000,
-                    max_labels_per_node=128,
+                    max_expansions=int(
+                        _WORKER_CONTEXT["level1_max_expansions"]
+                    ),
+                    max_labels_per_node=int(
+                        _WORKER_CONTEXT["level1_max_labels_per_node"]
+                    ),
+                    level2_max_expansions=int(
+                        _WORKER_CONTEXT["level2_max_expansions"]
+                    ),
+                    level2_max_labels_per_node=int(
+                        _WORKER_CONTEXT["level2_max_labels_per_node"]
+                    ),
                     buffer_limit_bits=int(
                         system["data"]["buffer_capacity_bit"]
                     ),
@@ -353,6 +411,10 @@ class ParallelJointEvaluator:
     workers: int = 1
     planner_mode: str = "service_aware"
     allow_level2: bool = True
+    level1_max_expansions: int = 10_000
+    level1_max_labels_per_node: int = 128
+    level2_max_expansions: int = 10_000
+    level2_max_labels_per_node: int = 128
 
     def __post_init__(self) -> None:
         if self.workers < 1:
@@ -366,6 +428,10 @@ class ParallelJointEvaluator:
                 service_lp_interval_s=self.service_lp_interval_s,
                 planner_mode=self.planner_mode,
                 allow_level2=self.allow_level2,
+                level1_max_expansions=self.level1_max_expansions,
+                level1_max_labels_per_node=self.level1_max_labels_per_node,
+                level2_max_expansions=self.level2_max_expansions,
+                level2_max_labels_per_node=self.level2_max_labels_per_node,
             )
         else:
             self._executor = ProcessPoolExecutor(
@@ -378,6 +444,10 @@ class ParallelJointEvaluator:
                     self.service_lp_interval_s,
                     self.planner_mode,
                     self.allow_level2,
+                    self.level1_max_expansions,
+                    self.level1_max_labels_per_node,
+                    self.level2_max_expansions,
+                    self.level2_max_labels_per_node,
                 ),
             )
 

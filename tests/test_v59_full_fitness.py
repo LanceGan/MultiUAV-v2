@@ -8,9 +8,11 @@ from v59.assignment import GeneticConfig, load_assignment_config
 from v59.full_fitness import (
     FullFitnessConfig,
     build_shared_initial_population,
+    fitness_key,
     run_full_fitness_ga,
     run_full_fitness_pso,
 )
+from v59.parallel_eval import compact_inner_result
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -157,3 +159,28 @@ def test_ga_full_fitness_uses_configured_local_period():
     )
     assert result.history[1]["local_attempts"] == 0
     assert result.history[2]["local_attempts"] >= 1
+
+
+def test_unknown_service_deficit_is_not_ranked_as_zero():
+    unknown_compact = compact_inner_result(
+        {
+            "status": "NOT_FOUND",
+            "upload": {},
+            "diagnostics": {},
+        }
+    )
+    known_zero = {
+        "status": "NOT_FOUND",
+        "service_deficit_bits": 0.0,
+        "service_deficit_known": True,
+    }
+    known_positive = {
+        "status": "NOT_FOUND",
+        "service_deficit_bits": 10.0,
+        "service_deficit_known": True,
+    }
+    unknown = dict(unknown_compact)
+    assert unknown["service_deficit_bits"] is None
+    assert unknown["service_deficit_known"] is False
+    assert fitness_key(known_zero) < fitness_key(known_positive)
+    assert fitness_key(known_positive) < fitness_key(unknown)

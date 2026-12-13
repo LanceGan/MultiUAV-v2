@@ -8,7 +8,7 @@ it is not included as an optimization penalty.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import heapq
 import math
 from typing import Callable, Sequence
@@ -35,8 +35,13 @@ class ResourceMCOAConfig:
     energy_per_m: float = 8.915013334359898
     stable_outage_threshold: float = 0.5
     max_contiguous_outage_s: float = 5.0
+    # ``max_expansions`` and ``max_labels_per_node`` are retained as the
+    # Level-1 names for backward compatibility. Level 2 can override them
+    # independently.
     max_expansions: int = 500_000
     max_labels_per_node: int = 256
+    level2_max_expansions: int | None = None
+    level2_max_labels_per_node: int | None = None
 
     def validate(self) -> None:
         if self.step_m <= 0 or self.speed_m_s <= 0:
@@ -49,6 +54,26 @@ class ResourceMCOAConfig:
             raise ValueError("outage limit must be positive")
         if self.max_expansions < 1 or self.max_labels_per_node < 1:
             raise ValueError("search limits must be positive")
+        if (
+            self.level2_max_expansions is not None
+            and self.level2_max_expansions < 1
+        ):
+            raise ValueError("Level-2 expansion limit must be positive")
+        if (
+            self.level2_max_labels_per_node is not None
+            and self.level2_max_labels_per_node < 1
+        ):
+            raise ValueError("Level-2 label limit must be positive")
+
+    @property
+    def effective_level2_max_expansions(self) -> int:
+        return int(self.level2_max_expansions or self.max_expansions)
+
+    @property
+    def effective_level2_max_labels_per_node(self) -> int:
+        return int(
+            self.level2_max_labels_per_node or self.max_labels_per_node
+        )
 
 
 @dataclass(frozen=True)
@@ -77,6 +102,12 @@ class ResourceMCOALeg:
     expansions: int
     labels_created: int
     labels_pruned: int
+    search_complete: bool = True
+    optimality_certified: bool = True
+    best_goal_found: bool = True
+    truncation_reason: str | None = None
+    start_connector_count: int = 1
+    first_entry_enforced: bool = False
     diagnostic: str | None = None
 
     @property
@@ -103,6 +134,16 @@ class QAwareResourceMCOALeg:
     labels_pruned: int
     level: str
     qaware_triggered: bool
+    search_complete: bool = True
+    optimality_certified: bool = True
+    best_goal_found: bool = True
+    truncation_reason: str | None = None
+    level1_outcome: str | None = None
+    trigger_reason: str | None = None
+    level1_diagnostic: str | None = None
+    start_connector_count: int = 1
+    first_entry_enforced: bool = False
+    level2_triggered: bool = False
     diagnostic: str | None = None
 
     @property
@@ -203,6 +244,95 @@ class ResourceMCOAStarPlanner:
             min(max(iy, 0), self.ny - 1),
         )
 
+    def _nearby_grid_roots(self, point_m) -> tuple[tuple[int, int], ...]:
+        """Return unique grid nodes of the cell containing a continuous point.
+
+        Connecting only to the rounded nearest node can falsely reject a leg
+        when that single connector violates G2A. The four surrounding cell
+        corners are legal virtual-root candidates; the search still decides via
+        actual risk, energy and resource state.
+        """
+        point = np.asarray(point_m, dtype=float)
+        gx = (point[0] - self.radio.x_m[0]) / self.step_m
+        gy = (point[1] - self.radio.y_m[0]) / self.step_m
+        candidates = {
+            (
+                min(max(int(round(gx)), 0), self.nx - 1),
+                min(max(int(round(gy)), 0), self.ny - 1),
+            ),
+            (
+                min(max(int(math.floor(gx)), 0), self.nx - 1),
+                min(max(int(math.floor(gy)), 0), self.ny - 1),
+            ),
+            (
+                min(max(int(math.floor(gx)), 0), self.nx - 1),
+                min(max(int(math.ceil(gy)), 0), self.ny - 1),
+            ),
+            (
+                min(max(int(math.ceil(gx)), 0), self.nx - 1),
+                min(max(int(math.floor(gy)), 0), self.ny - 1),
+            ),
+            (
+                min(max(int(math.ceil(gx)), 0), self.nx - 1),
+                min(max(int(math.ceil(gy)), 0), self.ny - 1),
+            ),
+        }
+        return tuple(
+            sorted(
+                candidates,
+                key=lambda node: (
+                    float(
+                        np.linalg.norm(
+                            self._coords(node) - point
+                        )
+                    ),
+                    node,
+                ),
+            )
+        )
+
+    @staticmethod
+    def _inside_target_disk(
+        point,
+        target,
+        target_radius_m: float,
+    ) -> bool:
+        return bool(
+            np.linalg.norm(
+                np.asarray(point, dtype=float)
+                - np.asarray(target, dtype=float)
+            )
+            <= float(target_radius_m) + 1e-9
+        )
+
+    @staticmethod
+    def _first_entry_on_segment(
+        start_m,
+        stop_m,
+        target_m,
+        target_radius_m: float,
+    ) -> np.ndarray | None:
+        if target_radius_m <= 1e-12:
+            return None
+        if np.linalg.norm(
+            np.asarray(stop_m, dtype=float)
+            - np.asarray(start_m, dtype=float)
+        ) <= 1e-12:
+            return None
+        polyline = Polyline.from_vertices(
+            np.asarray([start_m, stop_m], dtype=float)
+        )
+        entry_distance = first_circle_entry_distance(
+            polyline,
+            np.asarray(target_m, dtype=float),
+            float(target_radius_m),
+        )
+        if entry_distance is None:
+            return None
+        if entry_distance <= 1e-9:
+            return np.asarray(start_m, dtype=float)
+        return np.asarray(polyline.points_at([entry_distance])[0], dtype=float)
+
     def _risk_for_segment(
         self,
         start_m,
@@ -246,43 +376,134 @@ class ResourceMCOAStarPlanner:
             raise ValueError("initial theta must be nonnegative")
         start_actual = np.asarray(start_m, dtype=float)
         target = np.asarray(target_m, dtype=float)
-        start_node = self._nearest_node(start_actual)
-        start_grid = self._coords(start_node)
-        start_risk = self._risk_for_segment(
-            start_actual,
-            start_grid,
-            initial_theta_s=float(initial_theta_s),
-        )
-        if not start_risk["feasible"]:
-            return self._failure(
-                "INFEASIBLE_START_CONNECTOR",
-                theta_in=float(initial_theta_s),
-                diagnostic="Theta exceeds limit on start connector",
+
+        def direct_leg(stop_m) -> ResourceMCOALeg | None:
+            stop = np.asarray(stop_m, dtype=float)
+            length = float(np.linalg.norm(stop - start_actual))
+            risk = self._risk_for_segment(
+                start_actual,
+                stop,
+                initial_theta_s=float(initial_theta_s),
             )
+            if not risk["feasible"]:
+                return None
+            action = MovementAction(
+                start_m=tuple(start_actual),
+                stop_m=(float(stop[0]), float(stop[1])),
+                length_m=length,
+                start_time_s=float(start_time_s),
+                stop_time_s=(
+                    float(start_time_s)
+                    + length / self.config.speed_m_s
+                ),
+                source_node=None,
+                target_node=None,
+            )
+            return ResourceMCOALeg(
+                status="OK",
+                actions=(action,),
+                points_m=(
+                    tuple(start_actual),
+                    (float(stop[0]), float(stop[1])),
+                ),
+                length_m=length,
+                energy_J=length * self.config.energy_per_m,
+                theta_in_s=float(initial_theta_s),
+                theta_out_s=float(risk["final_theta_s"]),
+                theta_peak_s=float(risk["peak_theta_s"]),
+                expansions=0,
+                labels_created=1,
+                labels_pruned=0,
+                search_complete=True,
+                optimality_certified=True,
+                best_goal_found=True,
+                start_connector_count=1,
+                first_entry_enforced=True,
+            )
+
+        if (
+            not exact_target
+            and self._inside_target_disk(
+                start_actual,
+                target,
+                target_radius_m,
+            )
+        ):
+            direct = direct_leg(start_actual)
+            if direct is not None:
+                return direct
 
         labels: list[_ResourceLabel] = []
         active_by_node: dict[tuple[int, int], list[int]] = {}
         expansions = 0
         labels_pruned = 0
         truncated = False
+        truncation_reason: str | None = None
 
         def add_label(**kwargs) -> _ResourceLabel:
             label = _ResourceLabel(serial=len(labels), **kwargs)
             labels.append(label)
             return label
 
-        connector_distance = float(np.linalg.norm(start_grid - start_actual))
-        root = add_label(
-            node=start_node,
-            point=(float(start_grid[0]), float(start_grid[1])),
-            energy_J=connector_distance * self.config.energy_per_m,
-            distance_m=connector_distance,
-            theta_end_s=float(start_risk["final_theta_s"]),
-            theta_peak_s=float(start_risk["peak_theta_s"]),
-            parent=None,
-            action=None,
-        )
-        active_by_node[start_node] = [root.serial]
+        roots: list[_ResourceLabel] = []
+        root_connectors = self._nearby_grid_roots(start_actual)
+        for start_node in root_connectors:
+            start_grid = self._coords(start_node)
+            if not exact_target:
+                entry = self._first_entry_on_segment(
+                    start_actual,
+                    start_grid,
+                    target,
+                    target_radius_m,
+                )
+                if entry is not None:
+                    direct = direct_leg(entry)
+                    if direct is not None:
+                        return replace(
+                            direct,
+                            start_connector_count=len(root_connectors),
+                        )
+            start_risk = self._risk_for_segment(
+                start_actual,
+                start_grid,
+                initial_theta_s=float(initial_theta_s),
+            )
+            if not start_risk["feasible"]:
+                continue
+            connector_distance = float(
+                np.linalg.norm(start_grid - start_actual)
+            )
+            connector_action = MovementAction(
+                start_m=tuple(start_actual),
+                stop_m=(float(start_grid[0]), float(start_grid[1])),
+                length_m=connector_distance,
+                start_time_s=float(start_time_s),
+                stop_time_s=(
+                    float(start_time_s)
+                    + connector_distance / self.config.speed_m_s
+                ),
+                source_node=None,
+                target_node=start_node,
+            )
+            root = add_label(
+                node=start_node,
+                point=(float(start_grid[0]), float(start_grid[1])),
+                energy_J=connector_distance * self.config.energy_per_m,
+                distance_m=connector_distance,
+                theta_end_s=float(start_risk["final_theta_s"]),
+                theta_peak_s=float(start_risk["peak_theta_s"]),
+                parent=None,
+                action=connector_action,
+            )
+            active_by_node.setdefault(start_node, []).append(root.serial)
+            roots.append(root)
+        if not roots:
+            return self._failure(
+                "INFEASIBLE_START_CONNECTOR",
+                theta_in=float(initial_theta_s),
+                diagnostic="no legal start connector",
+                start_connector_count=len(root_connectors),
+            )
 
         def distance_lower_bound(point) -> float:
             point_array = np.asarray(point, dtype=float)
@@ -294,21 +515,25 @@ class ResourceMCOAStarPlanner:
             )
 
         frontier: list[tuple[float, float, int]] = []
-        heapq.heappush(
-            frontier,
-            (
-                root.energy_J
-                + self.config.energy_per_m
-                * distance_lower_bound(root.point),
-                root.energy_J,
-                root.serial,
-            ),
-        )
+        for root in roots:
+            heapq.heappush(
+                frontier,
+                (
+                    root.energy_J
+                    + self.config.energy_per_m
+                    * distance_lower_bound(root.point),
+                    root.energy_J,
+                    root.serial,
+                ),
+            )
+        start_connector_count = len(roots)
         best_goal: _ResourceLabel | None = None
         best_goal_connector: tuple[tuple[float, float], ...] = ()
         best_goal_risk: dict | None = None
+        goal_entry_enforced = False
 
         def goal_connection(label: _ResourceLabel):
+            nonlocal goal_entry_enforced
             current = np.asarray(label.point, dtype=float)
             remaining_distance = (
                 float(np.linalg.norm(target - current))
@@ -350,6 +575,7 @@ class ResourceMCOAStarPlanner:
                 entry,
                 initial_theta_s=label.theta_end_s,
             )
+            goal_entry_enforced = True
             return (
                 (tuple(current), (float(entry[0]), float(entry[1]))),
                 connector_length,
@@ -403,11 +629,9 @@ class ResourceMCOAStarPlanner:
 
             expansions += 1
             if expansions > self.config.max_expansions:
-                return self._failure(
-                    "NOT_FOUND",
-                    theta_in=float(initial_theta_s),
-                    diagnostic="MCO-A* expansion budget exhausted",
-                )
+                truncated = True
+                truncation_reason = "expansion_budget_exhausted"
+                break
 
             connection = goal_connection(current)
             if connection is not None:
@@ -446,6 +670,59 @@ class ResourceMCOAStarPlanner:
                 ):
                     continue
                 neighbor_point = self._coords(neighbor)
+                if not exact_target:
+                    entry = self._first_entry_on_segment(
+                        current.point,
+                        neighbor_point,
+                        target,
+                        target_radius_m,
+                    )
+                    if entry is not None:
+                        goal_length = float(
+                            np.linalg.norm(
+                                entry
+                                - np.asarray(current.point, dtype=float)
+                            )
+                        )
+                        goal_risk = self._risk_for_segment(
+                            current.point,
+                            entry,
+                            initial_theta_s=current.theta_end_s,
+                        )
+                        if goal_risk["feasible"]:
+                            goal_energy = (
+                                current.energy_J
+                                + goal_length * self.config.energy_per_m
+                            )
+                            if (
+                                best_goal is None
+                                or goal_energy < best_goal.energy_J - 1e-9
+                            ):
+                                best_goal = _ResourceLabel(
+                                    serial=len(labels),
+                                    node=current.node,
+                                    point=current.point,
+                                    energy_J=goal_energy,
+                                    distance_m=(
+                                        current.distance_m + goal_length
+                                    ),
+                                    theta_end_s=float(
+                                        goal_risk["final_theta_s"]
+                                    ),
+                                    theta_peak_s=max(
+                                        current.theta_peak_s,
+                                        float(goal_risk["peak_theta_s"]),
+                                    ),
+                                    parent=current.serial,
+                                    action=None,
+                                )
+                                best_goal_connector = (
+                                    tuple(current.point),
+                                    (float(entry[0]), float(entry[1])),
+                                )
+                                best_goal_risk = goal_risk
+                                goal_entry_enforced = True
+                        continue
                 risk = self._risk_for_segment(
                     current.point,
                     neighbor_point,
@@ -499,6 +776,7 @@ class ResourceMCOAStarPlanner:
                     # A fixed per-node cap is only a search safeguard. Report it
                     # as NOT_FOUND rather than silently claiming completeness.
                     truncated = True
+                    truncation_reason = "per_node_label_cap_exceeded"
                     break
                 heapq.heappush(
                     frontier,
@@ -513,23 +791,28 @@ class ResourceMCOAStarPlanner:
             if truncated:
                 break
 
-        if truncated:
-            return self._failure(
-                "NOT_FOUND",
-                theta_in=float(initial_theta_s),
-                diagnostic="per-node Pareto label cap exceeded",
-                expansions=expansions,
-                labels_created=len(labels),
-                labels_pruned=labels_pruned,
-            )
         if best_goal is None or best_goal_risk is None:
             return self._failure(
                 "NOT_FOUND",
                 theta_in=float(initial_theta_s),
-                diagnostic="no feasible G2A resource path",
+                diagnostic=(
+                    "MCO-A* expansion budget exhausted before a feasible goal"
+                    if truncation_reason == "expansion_budget_exhausted"
+                    else (
+                        "per-node Pareto label cap exceeded before a feasible goal"
+                        if truncation_reason
+                        == "per_node_label_cap_exceeded"
+                        else "no feasible G2A resource path"
+                    )
+                ),
                 expansions=expansions,
                 labels_created=len(labels),
                 labels_pruned=labels_pruned,
+                search_complete=not truncated,
+                best_goal_found=False,
+                truncation_reason=truncation_reason,
+                start_connector_count=start_connector_count,
+                first_entry_enforced=goal_entry_enforced,
             )
 
         chain: list[_ResourceLabel] = []
@@ -611,6 +894,20 @@ class ResourceMCOAStarPlanner:
             expansions=int(expansions),
             labels_created=int(len(labels)),
             labels_pruned=int(labels_pruned),
+            search_complete=not truncated,
+            optimality_certified=not truncated,
+            best_goal_found=True,
+            truncation_reason=truncation_reason,
+            start_connector_count=start_connector_count,
+            first_entry_enforced=goal_entry_enforced,
+            diagnostic=(
+                None
+                if not truncated
+                else (
+                    "returned feasible incumbent before search completion: "
+                    + str(truncation_reason)
+                )
+            ),
         )
 
     @staticmethod
@@ -622,6 +919,11 @@ class ResourceMCOAStarPlanner:
         expansions: int = 0,
         labels_created: int = 0,
         labels_pruned: int = 0,
+        search_complete: bool = True,
+        best_goal_found: bool = False,
+        truncation_reason: str | None = None,
+        start_connector_count: int = 1,
+        first_entry_enforced: bool = False,
     ) -> ResourceMCOALeg:
         return ResourceMCOALeg(
             status=status,
@@ -635,6 +937,12 @@ class ResourceMCOAStarPlanner:
             expansions=int(expansions),
             labels_created=int(labels_created),
             labels_pruned=int(labels_pruned),
+            search_complete=bool(search_complete),
+            optimality_certified=bool(search_complete and not truncation_reason),
+            best_goal_found=bool(best_goal_found),
+            truncation_reason=truncation_reason,
+            start_connector_count=int(start_connector_count),
+            first_entry_enforced=bool(first_entry_enforced),
             diagnostic=diagnostic,
         )
 
@@ -892,7 +1200,7 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
         target_cache_bits: float,
         start_time_s: float,
         reserved_sector_intervals=None,
-    ) -> QAwareResourceMCOALeg | None:
+    ) -> QAwareResourceMCOALeg:
         leg = super().plan_leg(
             start_m,
             target_m,
@@ -902,7 +1210,35 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
             start_time_s=start_time_s,
         )
         if not leg.feasible:
-            return None
+            return QAwareResourceMCOALeg(
+                status=leg.status,
+                actions=leg.actions,
+                points_m=leg.points_m,
+                length_m=leg.length_m,
+                energy_J=leg.energy_J,
+                theta_in_s=leg.theta_in_s,
+                theta_out_s=leg.theta_out_s,
+                theta_peak_s=leg.theta_peak_s,
+                cache_in_bits=float(initial_cache_bits),
+                cache_out_bits=float(initial_cache_bits),
+                predicted_service_bits=0.0,
+                selected_sectors=(),
+                expansions=leg.expansions,
+                labels_created=leg.labels_created,
+                labels_pruned=leg.labels_pruned,
+                level="LEVEL_1",
+                qaware_triggered=False,
+                search_complete=leg.search_complete,
+                optimality_certified=leg.optimality_certified,
+                best_goal_found=leg.best_goal_found,
+                truncation_reason=leg.truncation_reason,
+                level1_outcome="SEARCH_FAILED",
+                trigger_reason=None,
+                level1_diagnostic=leg.diagnostic,
+                start_connector_count=leg.start_connector_count,
+                first_entry_enforced=leg.first_entry_enforced,
+                diagnostic=f"L1_SEARCH_FAILED: {leg.diagnostic}",
+            )
         (
             cache_out,
             predicted_service,
@@ -913,7 +1249,37 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
             reserved_sector_intervals=reserved_sector_intervals,
         )
         if cache_out > target_cache_bits + 1e-6:
-            return None
+            return QAwareResourceMCOALeg(
+                status="INSUFFICIENT_SERVICE",
+                actions=leg.actions,
+                points_m=leg.points_m,
+                length_m=leg.length_m,
+                energy_J=leg.energy_J,
+                theta_in_s=leg.theta_in_s,
+                theta_out_s=leg.theta_out_s,
+                theta_peak_s=leg.theta_peak_s,
+                cache_in_bits=float(initial_cache_bits),
+                cache_out_bits=float(cache_out),
+                predicted_service_bits=float(predicted_service),
+                selected_sectors=sectors,
+                expansions=leg.expansions,
+                labels_created=leg.labels_created,
+                labels_pruned=leg.labels_pruned,
+                level="LEVEL_1",
+                qaware_triggered=False,
+                search_complete=leg.search_complete,
+                optimality_certified=leg.optimality_certified,
+                best_goal_found=leg.best_goal_found,
+                truncation_reason=leg.truncation_reason,
+                level1_outcome="SERVICE_SHORT",
+                trigger_reason="A2G_SERVICE_SHORT",
+                level1_diagnostic=(
+                    "Level-1 path is G2A feasible but its A2G service "
+                    "prediction exceeds the target cache"
+                ),
+                start_connector_count=leg.start_connector_count,
+                first_entry_enforced=leg.first_entry_enforced,
+            )
         return QAwareResourceMCOALeg(
             status="OK",
             actions=leg.actions,
@@ -932,6 +1298,14 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
             labels_pruned=leg.labels_pruned,
             level="LEVEL_1",
             qaware_triggered=False,
+            search_complete=leg.search_complete,
+            optimality_certified=leg.optimality_certified,
+            best_goal_found=leg.best_goal_found,
+            truncation_reason=leg.truncation_reason,
+            level1_outcome="SERVICE_OK",
+            start_connector_count=leg.start_connector_count,
+            first_entry_enforced=leg.first_entry_enforced,
+            diagnostic=leg.diagnostic,
         )
 
     def plan_q_leg(
@@ -951,7 +1325,7 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
             raise ValueError("initial cache must be nonnegative")
         if target_cache_bits < -1e-9:
             return QAwareResourceMCOALeg(
-                status="INSUFFICIENT_SERVICE",
+                status="HEURISTIC_TARGET_INVALID",
                 actions=(),
                 points_m=(),
                 length_m=math.inf,
@@ -968,7 +1342,16 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
                 labels_pruned=0,
                 level="LEVEL_1",
                 qaware_triggered=False,
-                diagnostic="target cache threshold is negative",
+                search_complete=True,
+                optimality_certified=False,
+                best_goal_found=False,
+                level1_outcome="HEURISTIC_TARGET_INVALID",
+                trigger_reason="SERVICE_MARGIN_TARGET_NEGATIVE",
+                diagnostic=(
+                    "feedback service margin makes the auxiliary target "
+                    "cache negative; this is not proof that the original "
+                    "problem is infeasible"
+                ),
             )
         level1 = self._level1_leg(
             start_m,
@@ -981,30 +1364,41 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
             start_time_s=start_time_s,
             reserved_sector_intervals=reserved_sector_intervals,
         )
-        if level1 is not None:
+        if level1.feasible:
+            return level1
+        if level1.level1_outcome == "SEARCH_FAILED":
             return level1
         if not self.allow_level2:
             return QAwareResourceMCOALeg(
-                status="INSUFFICIENT_SERVICE",
-                actions=(),
-                points_m=(),
-                length_m=math.inf,
-                energy_J=math.inf,
-                theta_in_s=float(initial_theta_s),
-                theta_out_s=math.inf,
-                theta_peak_s=math.inf,
-                cache_in_bits=float(initial_cache_bits),
-                cache_out_bits=float(initial_cache_bits),
-                predicted_service_bits=0.0,
-                selected_sectors=(),
-                expansions=0,
-                labels_created=0,
-                labels_pruned=0,
+                status=level1.status,
+                actions=level1.actions,
+                points_m=level1.points_m,
+                length_m=level1.length_m,
+                energy_J=level1.energy_J,
+                theta_in_s=level1.theta_in_s,
+                theta_out_s=level1.theta_out_s,
+                theta_peak_s=level1.theta_peak_s,
+                cache_in_bits=level1.cache_in_bits,
+                cache_out_bits=level1.cache_out_bits,
+                predicted_service_bits=level1.predicted_service_bits,
+                selected_sectors=level1.selected_sectors,
+                expansions=level1.expansions,
+                labels_created=level1.labels_created,
+                labels_pruned=level1.labels_pruned,
                 level="LEVEL_1",
                 qaware_triggered=True,
+                search_complete=level1.search_complete,
+                optimality_certified=level1.optimality_certified,
+                best_goal_found=level1.best_goal_found,
+                truncation_reason=level1.truncation_reason,
+                level1_outcome=level1.level1_outcome,
+                trigger_reason="A2G_SERVICE_SHORT",
+                level1_diagnostic=level1.diagnostic,
+                start_connector_count=level1.start_connector_count,
+                first_entry_enforced=level1.first_entry_enforced,
                 diagnostic="Level 1 cannot meet target cache; Level 2 disabled",
             )
-        return self._plan_qaware_search(
+        level2 = self._plan_qaware_search(
             start_m,
             target_m,
             target_radius_m=target_radius_m,
@@ -1014,6 +1408,13 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
             target_cache_bits=target_cache_bits,
             start_time_s=start_time_s,
             reserved_sector_intervals=reserved_sector_intervals,
+        )
+        return replace(
+            level2,
+            level1_outcome=level1.level1_outcome,
+            trigger_reason="A2G_SERVICE_SHORT",
+            level1_diagnostic=level1.diagnostic,
+            level2_triggered=True,
         )
 
     def _plan_qaware_search(
@@ -1031,75 +1432,162 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
     ) -> QAwareResourceMCOALeg:
         start_actual = np.asarray(start_m, dtype=float)
         target = np.asarray(target_m, dtype=float)
-        start_node = self._nearest_node(start_actual)
-        start_grid = self._coords(start_node)
-        connector_length = float(np.linalg.norm(start_grid - start_actual))
-        start_action = None
-        if connector_length > 1e-9:
-            start_action = MovementAction(
-                start_m=tuple(start_actual),
-                stop_m=(float(start_grid[0]), float(start_grid[1])),
-                length_m=connector_length,
-                start_time_s=float(start_time_s),
-                stop_time_s=(
-                    float(start_time_s)
-                    + connector_length / self.config.speed_m_s
-                ),
-                source_node=None,
-                target_node=start_node,
-            )
-        start_risk = self._risk_for_segment(
-            start_actual,
-            start_grid,
-            initial_theta_s=initial_theta_s,
-        )
-        if not start_risk["feasible"]:
-            return self._q_failure(
-                "INFEASIBLE",
-                initial_theta_s,
-                initial_cache_bits,
-                "start connector violates G2A",
-            )
-        start_cache = float(initial_cache_bits)
-        start_service = 0.0
-        start_sector = None
-        if start_action is not None and start_cache > 1e-9:
-            capacity, start_sector = self._service_for_action(
-                start_action,
-                queue_bits=start_cache,
-                reserved_sector_intervals=reserved_sector_intervals,
-            )
-            start_service = min(start_cache, capacity)
-            start_cache -= start_service
-
         labels: list[_QAwareLabel] = []
         active_by_node: dict[tuple[int, int], list[int]] = {}
         labels_pruned = 0
         truncated = False
+        truncation_reason: str | None = None
 
         def add_label(**kwargs) -> _QAwareLabel:
             label = _QAwareLabel(serial=len(labels), **kwargs)
             labels.append(label)
             return label
 
-        root = add_label(
-            node=start_node,
-            point=(float(start_grid[0]), float(start_grid[1])),
-            energy_J=connector_length * self.config.energy_per_m,
-            distance_m=connector_length,
-            time_s=(
-                float(start_time_s)
-                + connector_length / self.config.speed_m_s
-            ),
-            theta_end_s=float(start_risk["final_theta_s"]),
-            theta_peak_s=float(start_risk["peak_theta_s"]),
-            cache_bits=start_cache,
-            parent=None,
-            action=start_action,
-            sector_id=start_sector,
-            service_bits=start_service,
-        )
-        active_by_node[start_node] = [root.serial]
+        best_goal: _QAwareLabel | None = None
+        first_entry_enforced = False
+        root_connectors = self._nearby_grid_roots(start_actual)
+        roots: list[_QAwareLabel] = []
+
+        def connector_candidate(
+            stop_m,
+            node: tuple[int, int],
+            *,
+            terminal: bool,
+        ) -> tuple[_QAwareLabel | None, _QAwareLabel | None]:
+            stop = np.asarray(stop_m, dtype=float)
+            length = float(np.linalg.norm(stop - start_actual))
+            risk = self._risk_for_segment(
+                start_actual,
+                stop,
+                initial_theta_s=initial_theta_s,
+            )
+            if not risk["feasible"]:
+                return None, None
+            action = MovementAction(
+                start_m=tuple(start_actual),
+                stop_m=(float(stop[0]), float(stop[1])),
+                length_m=length,
+                start_time_s=float(start_time_s),
+                stop_time_s=(
+                    float(start_time_s)
+                    + length / self.config.speed_m_s
+                ),
+                source_node=None,
+                target_node=node,
+            )
+            cache_after = float(initial_cache_bits)
+            service = 0.0
+            sector_id = None
+            if action.length_m > 1e-12 and cache_after > 1e-9:
+                capacity, sector_id = self._service_for_action(
+                    action,
+                    queue_bits=cache_after,
+                    reserved_sector_intervals=reserved_sector_intervals,
+                )
+                service = min(cache_after, capacity)
+                cache_after -= service
+            label = _QAwareLabel(
+                serial=len(labels),
+                node=node,
+                point=(float(stop[0]), float(stop[1])),
+                energy_J=length * self.config.energy_per_m,
+                distance_m=length,
+                time_s=(
+                    float(start_time_s)
+                    + length / self.config.speed_m_s
+                ),
+                theta_end_s=float(risk["final_theta_s"]),
+                theta_peak_s=float(risk["peak_theta_s"]),
+                cache_bits=float(cache_after),
+                parent=None,
+                action=action,
+                sector_id=sector_id,
+                service_bits=float(service),
+            )
+            return (
+                label,
+                (
+                    label
+                    if terminal
+                    and cache_after <= target_cache_bits + 1e-6
+                    else None
+                ),
+            )
+
+        if (
+            not exact_target
+            and self._inside_target_disk(
+                start_actual,
+                target,
+                target_radius_m,
+            )
+        ):
+            label, goal = connector_candidate(
+                start_actual,
+                self._nearest_node(start_actual),
+                terminal=True,
+            )
+            if goal is not None:
+                best_goal = goal
+                first_entry_enforced = True
+            elif label is not None:
+                return replace(
+                    self._q_failure(
+                        "INSUFFICIENT_SERVICE",
+                        initial_theta_s,
+                        initial_cache_bits,
+                        "start is already inside the target disk but cached "
+                        "data exceeds the target",
+                    ),
+                    cache_out_bits=float(label.cache_bits),
+                    predicted_service_bits=float(label.service_bits),
+                    best_goal_found=False,
+                )
+
+        for start_node in root_connectors:
+            start_grid = self._coords(start_node)
+            stop = start_grid
+            entry = None
+            if not exact_target:
+                entry = self._first_entry_on_segment(
+                    start_actual,
+                    start_grid,
+                    target,
+                    target_radius_m,
+                )
+                if entry is not None:
+                    stop = entry
+            label, goal = connector_candidate(
+                stop,
+                start_node,
+                terminal=entry is not None,
+            )
+            if label is None:
+                continue
+            if goal is not None:
+                if (
+                    best_goal is None
+                    or goal.energy_J < best_goal.energy_J - 1e-9
+                ):
+                    best_goal = goal
+                if entry is not None:
+                    first_entry_enforced = True
+                continue
+            if entry is not None:
+                first_entry_enforced = True
+                continue
+            labels.append(label)
+            active_by_node.setdefault(start_node, []).append(label.serial)
+            roots.append(label)
+        start_connector_count = len(roots)
+        if not roots and best_goal is None:
+            return self._q_failure(
+                "INFEASIBLE",
+                initial_theta_s,
+                initial_cache_bits,
+                "no legal start connector",
+                start_connector_count=len(root_connectors),
+            )
 
         def h_value(point) -> float:
             point_array = np.asarray(point, dtype=float)
@@ -1114,8 +1602,11 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
             )
             return self.config.energy_per_m * d
 
-        frontier = [(root.energy_J + h_value(root.point), root.energy_J, root.serial)]
-        best_goal: _QAwareLabel | None = None
+        frontier = [
+            (root.energy_J + h_value(root.point), root.energy_J, root.serial)
+            for root in roots
+        ]
+        heapq.heapify(frontier)
         expansions = 0
 
         def dominates(candidate: _QAwareLabel, node_labels) -> bool:
@@ -1154,16 +1645,10 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
             if best_goal is not None and energy + h_value(current.point) >= best_goal.energy_J - 1e-9:
                 continue
             expansions += 1
-            if expansions > self.config.max_expansions:
-                return self._q_failure(
-                    "NOT_FOUND",
-                    initial_theta_s,
-                    initial_cache_bits,
-                    "Q-aware expansion budget exhausted",
-                    expansions=expansions,
-                    labels_created=len(labels),
-                    labels_pruned=labels_pruned,
-                )
+            if expansions > self.config.effective_level2_max_expansions:
+                truncated = True
+                truncation_reason = "expansion_budget_exhausted"
+                break
 
             current_point = np.asarray(current.point, dtype=float)
             goal_distance = float(np.linalg.norm(target - current_point))
@@ -1256,6 +1741,8 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
                             )
                             if best_goal is None or candidate.energy_J < best_goal.energy_J - 1e-9:
                                 best_goal = candidate
+                                if not exact_target:
+                                    first_entry_enforced = True
 
             for dx, dy in self._directions:
                 neighbor = (
@@ -1268,6 +1755,95 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
                 ):
                     continue
                 neighbor_point = self._coords(neighbor)
+                if not exact_target:
+                    entry = self._first_entry_on_segment(
+                        current_point,
+                        neighbor_point,
+                        target,
+                        target_radius_m,
+                    )
+                    if entry is not None:
+                        goal_length = float(
+                            np.linalg.norm(entry - current_point)
+                        )
+                        goal_action = MovementAction(
+                            start_m=current.point,
+                            stop_m=(float(entry[0]), float(entry[1])),
+                            length_m=goal_length,
+                            start_time_s=(
+                                float(start_time_s)
+                                + current.distance_m / self.config.speed_m_s
+                            ),
+                            stop_time_s=(
+                                float(start_time_s)
+                                + (
+                                    current.distance_m + goal_length
+                                )
+                                / self.config.speed_m_s
+                            ),
+                            source_node=current.node,
+                            target_node=None,
+                        )
+                        goal_risk = self._risk_for_segment(
+                            current_point,
+                            entry,
+                            initial_theta_s=current.theta_end_s,
+                        )
+                        if goal_risk["feasible"]:
+                            cache_after = current.cache_bits
+                            service = 0.0
+                            sector_id = None
+                            if goal_length > 1e-12 and cache_after > 1e-9:
+                                capacity, sector_id = self._service_for_action(
+                                    goal_action,
+                                    queue_bits=cache_after,
+                                    reserved_sector_intervals=(
+                                        reserved_sector_intervals
+                                    ),
+                                )
+                                service = min(cache_after, capacity)
+                                cache_after -= service
+                            if cache_after <= target_cache_bits + 1e-6:
+                                candidate = _QAwareLabel(
+                                    serial=len(labels),
+                                    node=current.node,
+                                    point=current.point,
+                                    energy_J=(
+                                        current.energy_J
+                                        + goal_length
+                                        * self.config.energy_per_m
+                                    ),
+                                    distance_m=(
+                                        current.distance_m + goal_length
+                                    ),
+                                    time_s=(
+                                        float(start_time_s)
+                                        + (
+                                            current.distance_m + goal_length
+                                        )
+                                        / self.config.speed_m_s
+                                    ),
+                                    theta_end_s=float(
+                                        goal_risk["final_theta_s"]
+                                    ),
+                                    theta_peak_s=max(
+                                        current.theta_peak_s,
+                                        float(goal_risk["peak_theta_s"]),
+                                    ),
+                                    cache_bits=float(cache_after),
+                                    parent=current.serial,
+                                    action=goal_action,
+                                    sector_id=sector_id,
+                                    service_bits=float(service),
+                                )
+                                if (
+                                    best_goal is None
+                                    or candidate.energy_J
+                                    < best_goal.energy_J - 1e-9
+                                ):
+                                    best_goal = candidate
+                                    first_entry_enforced = True
+                        continue
                 risk = self._risk_for_segment(
                     current_point,
                     neighbor_point,
@@ -1365,8 +1941,12 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
                     for index in node_labels
                     if labels[index].active
                 ] + [candidate.serial]
-                if len(active_by_node[neighbor]) > self.config.max_labels_per_node:
+                if (
+                    len(active_by_node[neighbor])
+                    > self.config.effective_level2_max_labels_per_node
+                ):
                     truncated = True
+                    truncation_reason = "per_node_label_cap_exceeded"
                     break
                 heapq.heappush(
                     frontier,
@@ -1379,25 +1959,29 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
             if truncated:
                 break
 
-        if truncated:
-            return self._q_failure(
-                "NOT_FOUND",
-                initial_theta_s,
-                initial_cache_bits,
-                "Q-aware per-node label cap exceeded",
-                expansions=expansions,
-                labels_created=len(labels),
-                labels_pruned=labels_pruned,
-            )
         if best_goal is None:
             return self._q_failure(
-                "INSUFFICIENT_SERVICE",
+                "NOT_FOUND" if truncated else "INSUFFICIENT_SERVICE",
                 initial_theta_s,
                 initial_cache_bits,
-                "no path meets target cache under G2A and energy ordering",
+                (
+                    "Q-aware expansion budget exhausted before a feasible goal"
+                    if truncation_reason == "expansion_budget_exhausted"
+                    else (
+                        "Q-aware per-node label cap exceeded before a feasible goal"
+                        if truncation_reason
+                        == "per_node_label_cap_exceeded"
+                        else "no path meets target cache under G2A and energy ordering"
+                    )
+                ),
                 expansions=expansions,
                 labels_created=len(labels),
                 labels_pruned=labels_pruned,
+                search_complete=not truncated,
+                best_goal_found=False,
+                truncation_reason=truncation_reason,
+                start_connector_count=start_connector_count,
+                first_entry_enforced=first_entry_enforced,
             )
         chain = []
         cursor = best_goal.serial
@@ -1406,11 +1990,18 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
             chain.append(label)
             cursor = label.parent
         chain.reverse()
-        actions = tuple(
+        all_chain_actions = tuple(
             label.action
             for label in chain
-            if label.action is not None and label.action.length_m > 1e-12
+            if label.action is not None
         )
+        actions = tuple(
+            action
+            for action in all_chain_actions
+            if action.length_m > 1e-12
+        )
+        if not actions and all_chain_actions:
+            actions = (all_chain_actions[-1],)
         if not actions:
             return self._q_failure(
                 "NOT_FOUND",
@@ -1470,6 +2061,22 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
             labels_pruned=int(labels_pruned),
             level="LEVEL_2",
             qaware_triggered=True,
+            search_complete=not truncated,
+            optimality_certified=not truncated,
+            best_goal_found=True,
+            truncation_reason=truncation_reason,
+            start_connector_count=start_connector_count,
+            first_entry_enforced=first_entry_enforced,
+            level2_triggered=True,
+            diagnostic=(
+                None
+                if not truncated
+                else (
+                    "returned feasible Level-2 incumbent before search "
+                    "completion: "
+                    + str(truncation_reason)
+                )
+            ),
         )
 
     @staticmethod
@@ -1482,6 +2089,11 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
         expansions: int = 0,
         labels_created: int = 0,
         labels_pruned: int = 0,
+        search_complete: bool = True,
+        best_goal_found: bool = False,
+        truncation_reason: str | None = None,
+        start_connector_count: int = 1,
+        first_entry_enforced: bool = False,
     ) -> QAwareResourceMCOALeg:
         return QAwareResourceMCOALeg(
             status=status,
@@ -1501,8 +2113,67 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
             labels_pruned=int(labels_pruned),
             level="LEVEL_2",
             qaware_triggered=True,
+            search_complete=bool(search_complete),
+            optimality_certified=bool(
+                search_complete
+                and not truncation_reason
+                and best_goal_found
+            ),
+            best_goal_found=bool(best_goal_found),
+            truncation_reason=truncation_reason,
+            start_connector_count=int(start_connector_count),
+            first_entry_enforced=bool(first_entry_enforced),
+            level2_triggered=True,
             diagnostic=diagnostic,
         )
+
+    @staticmethod
+    def _qaware_leg_diagnostic(
+        *,
+        leg_index: int,
+        task_id: int | None,
+        leg: QAwareResourceMCOALeg,
+        cache_at_leg_start_bits: float,
+        target_cache_bits: float,
+        payload_bits: float,
+        cache_after_collection_bits: float | None,
+    ) -> dict:
+        return {
+            "leg_index": int(leg_index),
+            "task_id": None if task_id is None else int(task_id),
+            "status": leg.status,
+            "feasible": bool(leg.feasible),
+            "level": leg.level,
+            "qaware_triggered": bool(leg.qaware_triggered),
+            "level2_triggered": bool(leg.level2_triggered),
+            "level1_outcome": leg.level1_outcome,
+            "trigger_reason": leg.trigger_reason,
+            "level1_diagnostic": leg.level1_diagnostic,
+            "diagnostic": leg.diagnostic,
+            "search_complete": bool(leg.search_complete),
+            "optimality_certified": bool(leg.optimality_certified),
+            "best_goal_found": bool(leg.best_goal_found),
+            "truncation_reason": leg.truncation_reason,
+            "start_connector_count": int(leg.start_connector_count),
+            "first_entry_enforced": bool(leg.first_entry_enforced),
+            "expansions": int(leg.expansions),
+            "labels_created": int(leg.labels_created),
+            "labels_pruned": int(leg.labels_pruned),
+            "cache_at_leg_start_bits": float(cache_at_leg_start_bits),
+            "target_cache_bits": float(target_cache_bits),
+            "payload_bits": float(payload_bits),
+            "predicted_service_bits": float(leg.predicted_service_bits),
+            "cache_out_bits": (
+                float(leg.cache_out_bits)
+                if math.isfinite(float(leg.cache_out_bits))
+                else None
+            ),
+            "cache_after_collection_bits": (
+                None
+                if cache_after_collection_bits is None
+                else float(cache_after_collection_bits)
+            ),
+        }
 
     def plan_closed_route(
         self,
@@ -1522,11 +2193,13 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
         all_actions: list[MovementAction] = []
         collection_distances_m: list[float] = []
         legs: list[dict] = []
+        leg_diagnostics: list[dict] = []
         trigger_count = 0
         success_count = 0
         service_margin_bits = float(
             self.service_margin_bits_by_uav.get(int(uav_index), 0.0)
         )
+        leg_index = 0
         for task_id in task_ids:
             payload = float(payload_bits[int(task_id)])
             target_cache = (
@@ -1547,12 +2220,36 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
                 start_time_s=cumulative_length / self.config.speed_m_s,
                 reserved_sector_intervals=reserved_sector_intervals,
             )
-            if not leg.feasible:
-                raise RuntimeError(
-                    f"Q-aware leg {task_id} failed: {leg.status}: {leg.diagnostic}"
-                )
             trigger_count += int(leg.qaware_triggered)
-            success_count += int(leg.level == "LEVEL_2")
+            success_count += int(leg.feasible and leg.level2_triggered)
+            if not leg.feasible:
+                diagnostic = self._qaware_leg_diagnostic(
+                    leg_index=leg_index,
+                    task_id=int(task_id),
+                    leg=leg,
+                    cache_at_leg_start_bits=cache_start_bits,
+                    target_cache_bits=target_cache,
+                    payload_bits=payload,
+                    cache_after_collection_bits=None,
+                )
+                leg_diagnostics.append(diagnostic)
+                return {
+                    "task_ids": [int(task_id) for task_id in task_ids],
+                    "points_m": np.empty((0, 2), dtype=float),
+                    "geometry_points_m": np.empty((0, 2), dtype=float),
+                    "actions": (),
+                    "collection_distances_m": collection_distances_m,
+                    "legs": leg_diagnostics,
+                    "leg_diagnostics": leg_diagnostics,
+                    "planning_status": "NOT_FOUND",
+                    "planning_failure": diagnostic,
+                    "failure_task_id": int(task_id),
+                    "qaware_trigger_count": trigger_count,
+                    "qaware_success_count": success_count,
+                    "fallback_count": trigger_count,
+                    "feedback_retry_count": trigger_count,
+                    "feedback_policy": "Q_AWARE_LEVEL_1_LEVEL_2",
+                }
             action_start_index = len(all_actions)
             all_actions.extend(leg.actions)
             action_end_index = len(all_actions)
@@ -1563,6 +2260,17 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
             cache = leg.cache_out_bits + payload
             if cache > self.q_config.buffer_limit_bits + 1e-6:
                 raise RuntimeError("collection exceeds buffer capacity")
+            leg_diagnostics.append(
+                self._qaware_leg_diagnostic(
+                    leg_index=leg_index,
+                    task_id=int(task_id),
+                    leg=leg,
+                    cache_at_leg_start_bits=cache_start_bits,
+                    target_cache_bits=target_cache,
+                    payload_bits=payload,
+                    cache_after_collection_bits=cache,
+                )
+            )
             legs.append(
                 {
                     "task_id": int(task_id),
@@ -1588,8 +2296,21 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
                     "end_point_m": current.tolist(),
                     "action_start_index": int(action_start_index),
                     "action_end_index": int(action_end_index),
+                    "leg_index": int(leg_index),
+                    "status": leg.status,
+                    "level1_outcome": leg.level1_outcome,
+                    "trigger_reason": leg.trigger_reason,
+                    "search_complete": bool(leg.search_complete),
+                    "optimality_certified": bool(leg.optimality_certified),
+                    "best_goal_found": bool(leg.best_goal_found),
+                    "truncation_reason": leg.truncation_reason,
+                    "start_connector_count": int(leg.start_connector_count),
+                    "first_entry_enforced": bool(leg.first_entry_enforced),
+                    "diagnostic": leg.diagnostic,
+                    "level1_diagnostic": leg.level1_diagnostic,
                 }
             )
+            leg_index += 1
         return_leg = self.plan_q_leg(
             current,
             depot_xy_m,
@@ -1601,13 +2322,38 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
             start_time_s=cumulative_length / self.config.speed_m_s,
             reserved_sector_intervals=reserved_sector_intervals,
         )
-        if not return_leg.feasible:
-            raise RuntimeError(
-                "Q-aware return leg failed: "
-                f"{return_leg.status}: {return_leg.diagnostic}"
-            )
         trigger_count += int(return_leg.qaware_triggered)
-        success_count += int(return_leg.level == "LEVEL_2")
+        success_count += int(
+            return_leg.feasible and return_leg.level2_triggered
+        )
+        if not return_leg.feasible:
+            diagnostic = self._qaware_leg_diagnostic(
+                leg_index=leg_index,
+                task_id=None,
+                leg=return_leg,
+                cache_at_leg_start_bits=cache,
+                target_cache_bits=0.0,
+                payload_bits=0.0,
+                cache_after_collection_bits=None,
+            )
+            leg_diagnostics.append(diagnostic)
+            return {
+                "task_ids": [int(task_id) for task_id in task_ids],
+                "points_m": np.empty((0, 2), dtype=float),
+                "geometry_points_m": np.empty((0, 2), dtype=float),
+                "actions": (),
+                "collection_distances_m": collection_distances_m,
+                "legs": leg_diagnostics,
+                "leg_diagnostics": leg_diagnostics,
+                "planning_status": "NOT_FOUND",
+                "planning_failure": diagnostic,
+                "failure_task_id": None,
+                "qaware_trigger_count": trigger_count,
+                "qaware_success_count": success_count,
+                "fallback_count": trigger_count,
+                "feedback_retry_count": trigger_count,
+                "feedback_policy": "Q_AWARE_LEVEL_1_LEVEL_2",
+            }
         action_start_index = len(all_actions)
         all_actions.extend(return_leg.actions)
         action_end_index = len(all_actions)
@@ -1636,7 +2382,30 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
                 "end_point_m": list(depot_xy_m),
                 "action_start_index": int(action_start_index),
                 "action_end_index": int(action_end_index),
+                "leg_index": int(leg_index),
+                "status": return_leg.status,
+                "level1_outcome": return_leg.level1_outcome,
+                "trigger_reason": return_leg.trigger_reason,
+                "search_complete": bool(return_leg.search_complete),
+                "optimality_certified": bool(return_leg.optimality_certified),
+                "best_goal_found": bool(return_leg.best_goal_found),
+                "truncation_reason": return_leg.truncation_reason,
+                "start_connector_count": int(return_leg.start_connector_count),
+                "first_entry_enforced": bool(return_leg.first_entry_enforced),
+                "diagnostic": return_leg.diagnostic,
+                "level1_diagnostic": return_leg.level1_diagnostic,
             }
+        )
+        leg_diagnostics.append(
+            self._qaware_leg_diagnostic(
+                leg_index=leg_index,
+                task_id=None,
+                leg=return_leg,
+                cache_at_leg_start_bits=cache,
+                target_cache_bits=0.0,
+                payload_bits=0.0,
+                cache_after_collection_bits=return_leg.cache_out_bits,
+            )
         )
         geometry_points = np.vstack(
             [
@@ -1654,6 +2423,8 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
             "actions": tuple(all_actions),
             "collection_distances_m": collection_distances_m,
             "legs": legs,
+            "leg_diagnostics": leg_diagnostics,
+            "planning_status": "OK",
             "fallback_count": trigger_count,
             "feedback_retry_count": trigger_count,
             "feedback_policy": "Q_AWARE_LEVEL_1_LEVEL_2",
