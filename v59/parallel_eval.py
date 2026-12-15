@@ -29,6 +29,7 @@ def _init_worker(
     level1_max_labels_per_node: int,
     level2_max_expansions: int,
     level2_max_labels_per_node: int,
+    feasible_fallback_weight: float,
 ) -> None:
     global _WORKER_CONTEXT
     root_path = Path(root)
@@ -55,6 +56,7 @@ def _init_worker(
         "level1_max_labels_per_node": int(level1_max_labels_per_node),
         "level2_max_expansions": int(level2_max_expansions),
         "level2_max_labels_per_node": int(level2_max_labels_per_node),
+        "feasible_fallback_weight": float(feasible_fallback_weight),
     }
 
 
@@ -354,6 +356,9 @@ def _evaluate_worker(routes: tuple[tuple[int, ...], ...]) -> dict:
                     level2_max_labels_per_node=int(
                         _WORKER_CONTEXT["level2_max_labels_per_node"]
                     ),
+                    feasible_fallback_weight=float(
+                        _WORKER_CONTEXT["feasible_fallback_weight"]
+                    ),
                     buffer_limit_bits=int(
                         system["data"]["buffer_capacity_bit"]
                     ),
@@ -415,6 +420,7 @@ class ParallelJointEvaluator:
     level1_max_labels_per_node: int = 128
     level2_max_expansions: int = 10_000
     level2_max_labels_per_node: int = 128
+    feasible_fallback_weight: float = 1.0
 
     def __post_init__(self) -> None:
         if self.workers < 1:
@@ -432,6 +438,7 @@ class ParallelJointEvaluator:
                 level1_max_labels_per_node=self.level1_max_labels_per_node,
                 level2_max_expansions=self.level2_max_expansions,
                 level2_max_labels_per_node=self.level2_max_labels_per_node,
+                feasible_fallback_weight=self.feasible_fallback_weight,
             )
         else:
             self._executor = ProcessPoolExecutor(
@@ -448,6 +455,7 @@ class ParallelJointEvaluator:
                     self.level1_max_labels_per_node,
                     self.level2_max_expansions,
                     self.level2_max_labels_per_node,
+                    self.feasible_fallback_weight,
                 ),
             )
 

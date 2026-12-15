@@ -112,6 +112,15 @@ def main(argv=None) -> int:
         default=128,
     )
     parser.add_argument(
+        "--feasible-fallback-weight",
+        type=float,
+        default=1.0,
+        help=(
+            "heuristic weight for feasibility fallback after an exact "
+            "budgeted search misses; 1.0 disables fallback"
+        ),
+    )
+    parser.add_argument(
         "--max-full-evaluations",
         type=int,
         default=0,
@@ -262,6 +271,7 @@ def main(argv=None) -> int:
         level1_max_labels_per_node=args.level1_max_labels_per_node,
         level2_max_expansions=args.level2_max_expansions,
         level2_max_labels_per_node=args.level2_max_labels_per_node,
+        feasible_fallback_weight=args.feasible_fallback_weight,
     )
     started_at = time.perf_counter()
     try:
@@ -314,6 +324,9 @@ def main(argv=None) -> int:
                         level2_max_expansions=args.level2_max_expansions,
                         level2_max_labels_per_node=(
                             args.level2_max_labels_per_node
+                        ),
+                        feasible_fallback_weight=(
+                            args.feasible_fallback_weight
                         ),
                         buffer_limit_bits=int(
                             system["data"]["buffer_capacity_bit"]
@@ -499,6 +512,7 @@ def main(argv=None) -> int:
         "level1_max_labels_per_node": args.level1_max_labels_per_node,
         "level2_max_expansions": args.level2_max_expansions,
         "level2_max_labels_per_node": args.level2_max_labels_per_node,
+        "feasible_fallback_weight": args.feasible_fallback_weight,
         "max_full_evaluations": config.max_full_evaluations,
         "full_evaluations": result.full_evaluations,
         "cache_hits": sum(bool(record["cache_hit"]) for record in result.evaluated),

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from v59.micro_validation import Polyline, g2a_continuous_risk
 from v59.resource_mcoa import (
     ResourceMCOAConfig,
     ResourceMCOAStarPlanner,
@@ -255,3 +256,79 @@ def test_resource_mcoa_start_inside_target_disk_is_absorbed_immediately():
     assert leg.first_entry_enforced
     assert leg.length_m == 0.0
     assert len(leg.actions) == 1
+
+
+def test_cached_segment_profile_matches_direct_theta_composition():
+    def outage(x, y):
+        if 3.0 < x < 17.0:
+            return 0.85
+        if 22.0 < x < 28.0:
+            return 0.7
+        return 0.0
+
+    planner = _planner(outage, max_theta=5.0)
+    start = (0.0, 10.0)
+    stop = (30.0, 10.0)
+    cached = planner._risk_for_segment(
+        start,
+        stop,
+        initial_theta_s=0.9,
+    )
+    direct = g2a_continuous_risk(
+        planner.radio,
+        Polyline.from_vertices(
+            np.asarray([start, stop], dtype=float)
+        ),
+        speed_m_s=planner.config.speed_m_s,
+        stable_threshold=planner.config.stable_outage_threshold,
+        max_expected_outage_s=planner.config.max_contiguous_outage_s,
+        initial_theta_s=0.9,
+    )
+    assert abs(cached["final_theta_s"] - direct["final_theta_s"]) < 1e-12
+    assert abs(cached["max_theta_s"] - direct["max_theta_s"]) < 1e-12
+    assert cached["feasible"] == direct["feasible"]
+
+
+def test_weighted_feasibility_fallback_returns_nonoptimal_witness():
+    class _BarrierRadio:
+        def __init__(self):
+            self.x_m = np.arange(0.0, 101.0, 10.0)
+            self.y_m = np.arange(0.0, 101.0, 10.0)
+            self.grid_spacing_m = 10.0
+
+        def g2a_outage_many(self, points_m):
+            points = np.atleast_2d(points_m)
+            return np.asarray(
+                [
+                    0.9 if 4.0 < x < 80.0 and abs(y) < 12.0 else 0.0
+                    for x, y in points
+                ],
+                dtype=float,
+            )
+
+    planner = ResourceMCOAStarPlanner(
+        _BarrierRadio(),
+        config=ResourceMCOAConfig(
+            step_m=10.0,
+            speed_m_s=20.0,
+            energy_per_m=1.0,
+            max_contiguous_outage_s=0.2,
+            max_expansions=10,
+            max_labels_per_node=128,
+            feasible_fallback_weight=3.0,
+        ),
+    )
+    leg = planner.plan_leg(
+        (0.0, 0.0),
+        (100.0, 0.0),
+        target_radius_m=0.0,
+        exact_target=True,
+    )
+    assert leg.feasible
+    assert leg.best_goal_found
+    assert not leg.search_complete
+    assert not leg.optimality_certified
+    assert (
+        leg.truncation_reason
+        == "exact_search_truncated_weighted_fallback"
+    )

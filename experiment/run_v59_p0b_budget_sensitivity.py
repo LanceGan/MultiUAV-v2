@@ -32,7 +32,14 @@ INITIAL_BUDGET = {
     "level1_max_labels_per_node": 128,
     "level2_max_expansions": 10_000,
     "level2_max_labels_per_node": 128,
+    "feasible_fallback_weight": 1.0,
 }
+BUDGET_FIELDS = (
+    "level1_max_expansions",
+    "level1_max_labels_per_node",
+    "level2_max_expansions",
+    "level2_max_labels_per_node",
+)
 
 
 def _select_evenly(records: list[dict], count: int) -> list[dict]:
@@ -206,6 +213,9 @@ def _budget_key_dict(budget: dict) -> dict:
         "level2_max_labels_per_node": int(
             budget["level2_max_labels_per_node"]
         ),
+        "feasible_fallback_weight": float(
+            budget.get("feasible_fallback_weight", 1.0)
+        ),
     }
 
 
@@ -274,8 +284,11 @@ def _next_budget(attempt: dict) -> tuple[dict | None, str | None]:
     reason = leg.get("truncation_reason")
     budget = {
         key: int(attempt[key])
-        for key in INITIAL_BUDGET
+        for key in BUDGET_FIELDS
     }
+    budget["feasible_fallback_weight"] = float(
+        attempt.get("feasible_fallback_weight", 1.0)
+    )
 
     if reason == "expansion_budget_exhausted":
         for value in (20_000, 50_000, 100_000):
@@ -326,6 +339,7 @@ def main(argv=None) -> int:
     parser.add_argument("--out-dir", default=str(DEFAULT_OUT))
     parser.add_argument("--workers", type=int, default=6)
     parser.add_argument("--max-rounds", type=int, default=5)
+    parser.add_argument("--feasible-fallback-weight", type=float, default=1.0)
     args = parser.parse_args(argv)
 
     profile_path = Path(args.profile)
@@ -342,8 +356,12 @@ def main(argv=None) -> int:
 
     all_attempts: list[dict] = []
     decisions: list[dict] = []
+    initial_budget = dict(INITIAL_BUDGET)
+    initial_budget["feasible_fallback_weight"] = float(
+        args.feasible_fallback_weight
+    )
     assignments = {
-        _budget_key(INITIAL_BUDGET): (dict(INITIAL_BUDGET), list(selected))
+        _budget_key(initial_budget): (initial_budget, list(selected))
     }
     for round_index in range(args.max_rounds + 1):
         if not assignments:

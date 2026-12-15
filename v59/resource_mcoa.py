@@ -42,6 +42,7 @@ class ResourceMCOAConfig:
     max_labels_per_node: int = 256
     level2_max_expansions: int | None = None
     level2_max_labels_per_node: int | None = None
+    feasible_fallback_weight: float = 1.0
 
     def validate(self) -> None:
         if self.step_m <= 0 or self.speed_m_s <= 0:
@@ -64,6 +65,8 @@ class ResourceMCOAConfig:
             and self.level2_max_labels_per_node < 1
         ):
             raise ValueError("Level-2 label limit must be positive")
+        if self.feasible_fallback_weight < 1.0:
+            raise ValueError("feasible fallback weight must be at least 1.0")
 
     @property
     def effective_level2_max_expansions(self) -> int:
@@ -225,6 +228,10 @@ class ResourceMCOAStarPlanner:
             (0, 1),
             (1, 1),
         )
+        self._segment_profile_cache: dict[
+            tuple[tuple[float, float], tuple[float, float]],
+            dict,
+        ] = {}
 
     def _coords(self, node: tuple[int, int]) -> np.ndarray:
         return np.asarray(
@@ -349,14 +356,61 @@ class ResourceMCOAStarPlanner:
                 "final_theta_s": float(initial_theta_s),
                 "feasible": True,
             }
-        risk = g2a_continuous_risk(
-            self.radio,
-            Polyline.from_vertices(np.asarray([start, stop], dtype=float)),
-            speed_m_s=self.config.speed_m_s,
-            stable_threshold=self.config.stable_outage_threshold,
-            max_expected_outage_s=self.config.max_contiguous_outage_s,
-            initial_theta_s=float(initial_theta_s),
+        key = (
+            (round(float(start[0]), 8), round(float(start[1]), 8)),
+            (round(float(stop[0]), 8), round(float(stop[1]), 8)),
         )
+        profile = self._segment_profile_cache.get(key)
+        if profile is None:
+            base_risk = g2a_continuous_risk(
+                self.radio,
+                Polyline.from_vertices(
+                    np.asarray([start, stop], dtype=float)
+                ),
+                speed_m_s=self.config.speed_m_s,
+                stable_threshold=self.config.stable_outage_threshold,
+                max_expected_outage_s=(
+                    self.config.max_contiguous_outage_s
+                ),
+                initial_theta_s=0.0,
+            )
+            profile = {
+                "duration_s": length / self.config.speed_m_s,
+                "weak_intervals": tuple(base_risk["weak_intervals"]),
+                "max_theta_zero_in_s": float(base_risk["max_theta_s"]),
+                "final_theta_zero_in_s": float(
+                    base_risk["final_theta_s"]
+                ),
+                "peak_weak_interval_s": float(
+                    base_risk["peak_weak_interval_s"]
+                ),
+            }
+            self._segment_profile_cache[key] = profile
+
+        theta = float(initial_theta_s)
+        peak = theta
+        cursor_s = 0.0
+        for interval in profile["weak_intervals"]:
+            start_s = float(interval["start_s"])
+            if start_s > cursor_s + 1e-12:
+                theta = 0.0
+            theta += float(interval["expected_outage_s"])
+            peak = max(peak, theta)
+            cursor_s = float(interval["stop_s"])
+        if cursor_s < float(profile["duration_s"]) - 1e-12:
+            theta = 0.0
+        risk = {
+            "max_theta_s": float(peak),
+            "final_theta_s": float(theta),
+            "peak_weak_interval_s": float(
+                profile["peak_weak_interval_s"]
+            ),
+            "weak_intervals": list(profile["weak_intervals"]),
+            "feasible": bool(
+                peak
+                <= self.config.max_contiguous_outage_s + 1e-9
+            ),
+        }
         return {
             **risk,
             "peak_theta_s": float(risk["max_theta_s"]),
@@ -371,6 +425,8 @@ class ResourceMCOAStarPlanner:
         exact_target: bool,
         initial_theta_s: float = 0.0,
         start_time_s: float = 0.0,
+        _heuristic_weight: float = 1.0,
+        _allow_fallback: bool = True,
     ) -> ResourceMCOALeg:
         if initial_theta_s < -1e-9:
             raise ValueError("initial theta must be nonnegative")
@@ -514,15 +570,22 @@ class ResourceMCOAStarPlanner:
                 float(np.linalg.norm(target - point_array)) - target_radius_m,
             )
 
+        def heuristic_value(point) -> float:
+            return (
+                float(_heuristic_weight)
+                * self.config.energy_per_m
+                * distance_lower_bound(point)
+            )
+
         frontier: list[tuple[float, float, int]] = []
         for root in roots:
             heapq.heappush(
                 frontier,
                 (
                     root.energy_J
-                    + self.config.energy_per_m
-                    * distance_lower_bound(root.point),
-                    root.energy_J,
+                    + heuristic_value(root.point),
+                    -root.energy_J,
+                    root.theta_end_s,
                     root.serial,
                 ),
             )
@@ -615,14 +678,13 @@ class ResourceMCOAStarPlanner:
             active_by_node[node] = kept
 
         while frontier:
-            _f, _energy, serial = heapq.heappop(frontier)
+            _f, _neg_energy, _theta, serial = heapq.heappop(frontier)
             current = labels[serial]
             if not current.active:
                 continue
             if (
                 best_goal is not None
-                and current.energy_J + self.config.energy_per_m
-                * distance_lower_bound(current.point)
+                and current.energy_J + heuristic_value(current.point)
                 >= best_goal.energy_J - 1e-9
             ):
                 continue
@@ -782,9 +844,9 @@ class ResourceMCOAStarPlanner:
                     frontier,
                     (
                         candidate.energy_J
-                        + self.config.energy_per_m
-                        * distance_lower_bound(candidate.point),
-                        candidate.energy_J,
+                        + heuristic_value(candidate.point),
+                        -candidate.energy_J,
+                        candidate.theta_end_s,
                         candidate.serial,
                     ),
                 )
@@ -792,6 +854,47 @@ class ResourceMCOAStarPlanner:
                 break
 
         if best_goal is None or best_goal_risk is None:
+            if (
+                _allow_fallback
+                and truncation_reason is not None
+                and self.config.feasible_fallback_weight > 1.0
+            ):
+                fallback = self.plan_leg(
+                    start_m,
+                    target_m,
+                    target_radius_m=target_radius_m,
+                    exact_target=exact_target,
+                    initial_theta_s=initial_theta_s,
+                    start_time_s=start_time_s,
+                    _heuristic_weight=(
+                        self.config.feasible_fallback_weight
+                    ),
+                    _allow_fallback=False,
+                )
+                if fallback.feasible:
+                    return replace(
+                        fallback,
+                        expansions=int(
+                            expansions + fallback.expansions
+                        ),
+                        labels_created=int(
+                            len(labels) + fallback.labels_created
+                        ),
+                        labels_pruned=int(
+                            labels_pruned + fallback.labels_pruned
+                        ),
+                        search_complete=False,
+                        optimality_certified=False,
+                        best_goal_found=True,
+                        truncation_reason=(
+                            "exact_search_truncated_weighted_fallback"
+                        ),
+                        diagnostic=(
+                            "exact search found no goal before budget; "
+                            "returned feasible weighted-heuristic incumbent "
+                            "without optimality certification"
+                        ),
+                    )
             return self._failure(
                 "NOT_FOUND",
                 theta_in=float(initial_theta_s),
@@ -1603,7 +1706,12 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
             return self.config.energy_per_m * d
 
         frontier = [
-            (root.energy_J + h_value(root.point), root.energy_J, root.serial)
+            (
+                root.energy_J + h_value(root.point),
+                -root.energy_J,
+                root.theta_end_s,
+                root.serial,
+            )
             for root in roots
         ]
         heapq.heapify(frontier)
@@ -1638,11 +1746,15 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
             )
 
         while frontier:
-            _f, energy, serial = heapq.heappop(frontier)
+            _f, _neg_energy, _theta, serial = heapq.heappop(frontier)
             current = labels[serial]
-            if not current.active or current.energy_J > energy + 1e-9:
+            if not current.active:
                 continue
-            if best_goal is not None and energy + h_value(current.point) >= best_goal.energy_J - 1e-9:
+            if (
+                best_goal is not None
+                and current.energy_J + h_value(current.point)
+                >= best_goal.energy_J - 1e-9
+            ):
                 continue
             expansions += 1
             if expansions > self.config.effective_level2_max_expansions:
@@ -1952,7 +2064,8 @@ class QAwareResourceMCOAStarPlanner(ResourceMCOAStarPlanner):
                     frontier,
                     (
                         candidate.energy_J + h_value(candidate.point),
-                        candidate.energy_J,
+                        -candidate.energy_J,
+                        candidate.theta_end_s,
                         candidate.serial,
                     ),
                 )
